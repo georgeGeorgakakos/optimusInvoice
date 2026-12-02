@@ -246,7 +246,7 @@ timeline
 
 | Module | What it adds |
 |---|---|
-| `client_profile.py` + `data/client_profiles/*.json` | Per-tenant profile (e.g. `metro.json`), so the parser knows **who the recipient is** and never mistakes it for the issuer. Hot-reloaded on mtime change |
+| `client_profile.py` + `data/client_profiles/*.json` | Per-tenant profile (e.g. `client.json`), so the parser knows **who the recipient is** and never mistakes it for the issuer. Hot-reloaded on mtime change |
 | `mydata_fields.py` | MARK, UID, authentication code and e-invoicing provider across the main Greek providers' label variants |
 | `dispatch_fields.py` | Dispatch date, vehicle number and purpose for combined ΤΔΑ documents that classify as `invoice` |
 | `document_classifier.py` | Adds `cheque` / `unknown`, so bank cheques are no longer forced into invoice fields |
@@ -507,15 +507,15 @@ In the decentralized design (§3.5) these rules replicate, so a rule learned in 
 
 ## 11. Multi-client profiles & ΓΕΜΗ lookup
 
-Each deployment serves **one receiving client** (e.g. METRO or Ferryscanner). The profile tells the parsers what *that* client looks like, so its name and address are never extracted as the supplier.
+Each deployment serves **one receiving client** (e.g. client Name). The profile tells the parsers what *that* client looks like, so its name and address are never extracted as the supplier.
 
 ```json
 {
-  "clientName": "METRO AEBE",
-  "clientVats": ["EL094325446"],
-  "clientNamePatterns": ["METRO\\s*AEBE", "ΜΕΤΡΟ\\s*ΑΕΒΕ"],
-  "clientAddressPatterns": ["Σώρου\\s+\\d+"],
-  "skipIssuerPatterns": ["METRO", "ΜΕΤΡΟ"],
+  "clientName": "ClientName",
+  "clientVats": ["EL1234567"],
+  "clientNamePatterns": ["ClientName\\s*SA", "ClientName\\s*SA"],
+  "clientAddressPatterns": ["Address\\s+\\d+"],
+  "skipIssuerPatterns": ["CLIENT", "CLIENT"],
   "managerPatterns": []
 }
 ```
@@ -607,7 +607,7 @@ optimusInvoice/
 ├── scripts/                   migrate-mysql-to-optimusdb.ts  (patch)
 ├── vlm-service/  gemma-vl-service/  mineru-service/  paddle-ocr-service/
 ├── docker-compose.yml · docker-compose.prod.yml · docker-compose.GPU.yml
-├── data/client_profiles/      metro.json
+├── data/client_profiles/      client.json
 ├── docs/                      specialised docs, figures/, demo/decentralized-retail.html
 ├── electron/                  desktop wrapper
 ├── vLMBenchmark/              VLM benchmark kit
