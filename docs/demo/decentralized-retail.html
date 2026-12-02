@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Decentralized retail invoices</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE: an operations control room, calm and exact, with a live pulse
+   IDEA: the chain's network map on a dispatch board, invoices travelling as tokens
+   PICTURE: the full map of stores, tablet, head office and ERP, with live links and moving documents
+   COLOUR and TYPE: OptimusDB teal ground band, white board, OptimusInvoice orange as the one accent; Space Grotesk + Inter
+   LAYOUT: teal title band, scenario bar, map at full width, then metrics, ledger and log, then the three modes */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#07130f);--ink:light-dark(#0b1210,#e3f0ec);--mut:light-dark(#5b6b67,#93a8a2);
+--teal:light-dark(#0b7a75,#2fb7ad);--band:light-dark(#0b7a75,#0a3b37);--board:light-dark(#eef7f5,#0c1c18);
+--card:light-dark(#ffffff,#10241f);--line:light-dark(#c9ddd8,#24423b);--org:#E8472A;
+--s0:light-dark(#7d8c88,#8ea19c);--s1:light-dark(#3364d4,#7aa0ff);--s2:light-dark(#c27a0e,#f0b34a);--s3:light-dark(#0b7a75,#3fd1c4)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Space Grotesk",Inter,sans-serif;font-weight:600;margin:0;line-height:1.08;text-wrap:balance}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}.in{max-width:1240px;margin:0 auto}
+header.band{background:var(--band);color:#fff;padding-bottom:28px}
+header h1{font-size:clamp(32px,4.6vw,50px);max-width:20ch}
+header p{max-width:66ch;margin:14px 0 0;color:#d6efeb;font-size:17px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:22px}
+button,select{font:500 15px Inter,sans-serif;min-height:42px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);padding:0 14px;cursor:pointer}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--org);outline-offset:2px}
+header button{background:#ffffff1a;border-color:#ffffff40;color:#fff}header button:hover{background:#ffffff2e}
+header button.on{background:var(--org);border-color:var(--org)}
+header select{background:#ffffff1a;color:#fff;border-color:#ffffff40}header select option{color:#000}
+.board{background:var(--board)}
+.fig{position:relative;height:760px;margin:0 auto;max-width:1240px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.node{position:absolute;width:200px;transform:translate(-50%,-50%);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;box-shadow:0 6px 18px #0b7a7518;transition:box-shadow .3s,opacity .3s}
+.node.off{opacity:.72;border-style:dashed}.node.flash{box-shadow:0 0 0 4px var(--org)}
+.node.coord{border-color:var(--teal);border-width:2px}
+.nh{display:flex;justify-content:space-between;gap:6px;align-items:baseline}
+.nh b{font:600 17px "Space Grotesk",sans-serif}.role{font-size:13px;color:var(--mut);white-space:nowrap}
+.nm{font-size:13px;color:var(--mut);margin:2px 0 8px}.nm strong{color:var(--ink);font-weight:600}
+.node select{width:100%;min-height:40px;font-size:14px;padding:0 8px;margin-bottom:6px}
+.nb{display:flex;gap:6px}.nb button{flex:1;min-height:40px;padding:0 8px;font-size:14px}
+.nb .scan{background:var(--org);border-color:var(--org);color:#fff}
+.sw{display:flex;align-items:center;gap:8px;font-size:14px;margin-top:6px;cursor:pointer;min-height:32px}
+.sw input{width:20px;height:20px;accent-color:var(--teal)}
+.tag{display:inline-block;font-size:13px;font-weight:600;color:#fff;background:var(--teal);border-radius:6px;padding:1px 7px}
+.erpbig{font:600 30px "Space Grotesk",sans-serif;line-height:1}
+.lk{stroke:var(--line);stroke-width:3;fill:none}.lk.cut{stroke:var(--org);stroke-dasharray:6 7;opacity:.7}
+.lk.erp{stroke:var(--teal);stroke-width:4}
+.pk{filter:drop-shadow(0 1px 3px #0005)}
+.mets{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:14px;overflow:hidden}
+.met{background:var(--bg);padding:14px 16px}.met b{display:block;font:600 clamp(26px,3vw,36px) "Space Grotesk",sans-serif;line-height:1.1}
+.met span{font-size:13px;color:var(--mut)}.met.hot b{color:var(--org)}
+.cols{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:28px;margin-top:28px}
+h2{font-size:24px;margin-bottom:10px}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}.tabs button{min-height:38px;font-size:14px}
+.tabs button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+table{width:100%;border-collapse:collapse;font-size:14px}th{text-align:left;font-weight:600;color:var(--mut);font-size:13px;border-bottom:1px solid var(--line);padding:6px 8px}
+td{padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}td.n{text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+code{font-size:13px;overflow-wrap:anywhere}
+.st{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:1px 9px;color:#fff;white-space:nowrap}
+.r0{background:var(--s0)}.r1{background:var(--s1)}.r2{background:var(--s2)}.r3{background:var(--s3)}
+.empty{color:var(--mut);padding:18px 0}
+.log{list-style:none;margin:0;padding:0;max-height:420px;overflow:auto;font-size:14px;border-top:1px solid var(--line)}
+.log li{padding:7px 0;border-bottom:1px solid var(--line);display:grid;grid-template-columns:3.4em minmax(0,1fr);gap:8px}
+.log time{color:var(--mut);font-variant-numeric:tabular-nums}.log .w{color:var(--org);font-weight:600}
+.legend{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;color:var(--mut);margin-top:10px}
+.modes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
+.mode{border-top:4px solid var(--teal);padding-top:12px}.mode h3{font-size:20px;margin-bottom:6px}.mode p{margin:0 0 8px}
+.mode:nth-child(2){border-color:var(--s2)}.mode:nth-child(3){border-color:var(--org)}
+.note{font-size:13px;color:var(--mut);margin-top:16px}
+@media(max-width:900px){.cols{grid-template-columns:minmax(0,1fr)}.modes{grid-template-columns:minmax(0,1fr)}.mets{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:719px){.fig{height:920px}.node{width:calc(50% - 14px);max-width:200px}.nh{flex-direction:column;gap:0}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:7em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:6.5em;margin-inline-start:-7em;color:var(--mut)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:reduce){.node{transition:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>One invoice, scanned anywhere, posted to the ERP exactly once</h1>
+<p>A retail chain running OptimusInvoice on OptimusDB nodes. Stores and a dock tablet capture supplier invoices, keep working offline, sync peer to peer, and one elected coordinator posts to the ERP. Scan invoices, cut the network and change each store's mode.</p>
+<div class="bar" role="toolbar" aria-label="Scenarios">
+<button data-preset="rush">Morning delivery rush</button>
+<button data-preset="dark">Patras goes offline</button>
+<button data-preset="dup">Same invoice at two stores</button>
+<button data-preset="hq">Head office outage</button>
+<button id="auto" aria-pressed="false">Autoplay</button>
+<select id="speed" aria-label="Speed"><option value="1">1× speed</option><option value="2">2× speed</option><option value="4">4× speed</option></select>
+<button data-preset="reset">Reset</button>
+</div></div></header>
+
+<section class="board"><div class="fig" id="fig"><svg id="svg" aria-hidden="true"><g id="links"></g><g id="pkts"></g></svg></div></section>
+
+<section class="band"><div class="in">
+<div class="mets" id="mets"></div>
+<div class="legend"><span><span class="st r0">captured</span> scanned, not read</span><span><span class="st r1">extracted</span> read by a model, waiting for approval</span><span><span class="st r2">approved</span> approved at the site</span><span><span class="st r3">posted</span> in the ERP, with its number</span></div>
+<div class="cols">
+<div><h2>Ledger on each node</h2><div class="tabs" id="tabs"></div><div id="ledger"></div></div>
+<div><h2>Event log</h2><ol class="log" id="log" aria-live="polite"></ol></div>
+</div></div></section>
+
+<section class="band board"><div class="in">
+<h2>Three ways a site can work, one data model</h2>
+<div class="modes">
+<div class="mode"><h3>Send to head office</h3><p>The store scans and sends the PDF on. Head office runs the full extraction stack, approves and posts.</p><p class="note">For well-connected stores and a central AP team. HQ sees the invoice in seconds.</p></div>
+<div class="mode"><h3>Daily accounting close</h3><p>The store's node extracts invoices through the day on its CPU. At close the clerk approves the batch, which then replicates.</p><p class="note">For stores with a back-office clerk. HQ sees approved work at day close.</p></div>
+<div class="mode"><h3>Tablet, offline-first</h3><p>The dock tablet captures invoice and delivery note on its own edge node. When the link returns, the store matches them against goods received and approves.</p><p class="note">For receiving docks, drivers and sites without network. Nothing is lost while offline.</p></div>
+</div>
+<p class="note">Why nothing is posted twice: each invoice's id is a hash of supplier ΑΦΜ, invoice number and date, so a second scan becomes the same document. Status only moves forward when copies merge. Only the elected coordinator talks to the ERP, and the ERP refuses an id it has already posted.</p>
+<p class="note">Simulation of the OptimusInvoice L3 reference design (README §3); suppliers, amounts and ERP numbers are invented sample data.</p>
+</div></section>
+
+<script>
+{
+const RANK=['captured','extracted','approved','posted'];
+const SUP=[['Ελαιουργική Ταϋγέτου','801234567'],['Γαλακτοκομικά Ολύμπου','802345671'],['Αρτοποιία Σαρωνικού','803456712'],['Ποτοποιία Αιγαίου','804567123'],['Χαρτικά Βορρά','805671234'],['Φρέσκα Λαχανικά Κρήτης','806712345']];
+const N={
+ erp:{name:'ERP',role:'Accounting',kind:'erp'},
+ hq:{name:'Head office',role:'Athens',kind:'hq',rep:1},
+ gly:{name:'Glyfada',role:'Store node',kind:'store',rep:.92,mode:'hq'},
+ the:{name:'Thessaloniki',role:'Store node',kind:'store',rep:.88,mode:'daily'},
+ pat:{name:'Patras',role:'Store node',kind:'store',rep:.81,mode:'auto'},
+ tab:{name:'Dock tablet',role:'Edge node',kind:'tablet'}};
+const PEERS=['hq','gly','the','pat','tab'];
+const LINKS=[['hq','gly'],['hq','the'],['hq','pat'],['gly','the'],['the','pat'],['pat','tab']];
+const WIDE={erp:[.5,.07],hq:[.5,.3],gly:[.15,.56],the:[.5,.8],pat:[.85,.56],tab:[.85,.87]};
+const NAR={erp:[.5,.055],hq:[.5,.21],gly:[.26,.46],the:[.74,.46],pat:[.26,.79],tab:[.74,.79]};
+const MODES={hq:'Send to head office',daily:'Daily accounting close',auto:'Local auto-approve'};
+const fig=document.getElementById('fig'),svg=document.getElementById('svg'),gL=document.getElementById('links'),gP=document.getElementById('pkts');
+const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
+let S,pos={},sel='hq',timer=null,autoT=null,speed=1;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const eur=v=>v.toLocaleString('el-GR',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
+const hash=s=>{let h=0x811c9dc5;for(const c of s){h^=c.codePointAt(0);h=Math.imul(h,16777619)>>>0}return h.toString(16).padStart(8,'0')};
+const clk=()=>{const m=S.min;return String(Math.floor(m/60)%24).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+
+function init(){
+ S={min:360,pk:[],infl:new Set(),post:new Set(),log:[],re:0,seen:new Set(),blocked:0,erpSeq:41870,erp:new Map(),seq:1000};
+ for(const k of PEERS){N[k].docs=new Map();N[k].online=true}
+ N.gly.mode='hq';N.the.mode='daily';N.pat.mode='auto';
+ for(const k of ['gly','the','pat'])fig.querySelector(`[data-mode=${k}]`).value=N[k].mode;
+ for(const k of PEERS)fig.querySelector(`[data-online=${k}]`).checked=true;
+ log('Network up: 4 OptimusDB peers + dock tablet. Head office is the coordinator.');
+ render();
+}
+function cards(){
+ let h='';
+ for(const [k,n] of Object.entries(N)){
+  h+=`<div class="node" id="c-${k}"><div class="nh"><b>${esc(n.name)}</b><span class="role">${esc(n.role)}</span></div>`;
+  if(k==='erp'){h+=`<div class="nm"><span class="erpbig" id="erp-n">0</span> invoices posted · last <strong id="erp-last">–</strong></div></div>`;continue}
+  h+=`<div class="nm"><strong id="${k}-d">0</strong> docs · <span id="${k}-p"></span> <span id="${k}-c"></span></div>`;
+  if(n.kind==='store')h+=`<select data-mode="${k}" aria-label="${esc(n.name)} mode">${Object.entries(MODES).map(([v,l])=>`<option value="${v}">${l}</option>`).join('')}</select>`;
+  if(k!=='hq')h+=`<div class="nb"><button class="scan" data-scan="${k}">Scan invoice</button>${n.kind==='store'?`<button data-close="${k}" hidden>Close day</button>`:''}</div>`;
+  h+=`<label class="sw"><input type="checkbox" data-online="${k}" checked> Online</label></div>`;
+ }
+ fig.insertAdjacentHTML('beforeend',h);
+}
+function log(t,w){S.log.unshift({t:clk(),m:t,w});S.log.length=Math.min(S.log.length,60)}
+function coord(){
+ if(N.hq.online)return 'hq';
+ const c=['gly','the','pat'].filter(k=>N[k].online).sort((a,b)=>N[b].rep-N[a].rep);
+ return c[0]||null;
+}
+function route(k){return k==='tab'?'dock':N[k].mode==='hq'?'hq':N[k].mode+':'+k}
+function procNode(r){return r==='hq'?'hq':r==='dock'?'pat':r.split(':')[1]}
+function flash(k){const c=document.getElementById('c-'+k);c.classList.add('flash');setTimeout(()=>c.classList.remove('flash'),500)}
+
+function scan(k,base){
+ const s=base||(()=>{const p=SUP[Math.floor(Math.random()*SUP.length)];return{sup:p[0],afm:p[1],no:'ΤΔΑ-'+(++S.seq),date:'2026-12-02',amt:Math.round((80+Math.random()*2300)*100)/100}})();
+ const id=hash(s.afm+'|'+s.no+'|'+s.date);
+ const n=N[k];flash(k);
+ if(n.docs.has(id)){const d=n.docs.get(id);if(!d.origins.includes(k))d.origins.push(k);else S.re++;log(`${n.name}: ${s.no} is already in this ledger, so the scan joins the existing document.`,1);render();return s}
+ n.docs.set(id,{id,...s,rank:0,route:route(k),origins:[k],erpNo:null,wait:0});
+ const where=k==='tab'?'on the tablet':n.mode==='hq'?'PDF queued for head office':n.mode==='daily'?'queued for local extraction':'extracting locally';
+ log(`${n.name}: scanned ${s.no} from ${s.sup} (${eur(s.amt)}), ${where}${n.online?'':'. Offline, kept on this node'}.`);
+ render();return s;
+}
+function merge(k,d){
+ const n=N[k],e=n.docs.get(d.id);
+ if(!e){n.docs.set(d.id,{...d,origins:[...d.origins],wait:0});return}
+ const neu=d.origins.filter(o=>!e.origins.includes(o));
+ if(neu.length){e.origins.push(...neu);const key=d.id+':'+[...e.origins].sort().join(',');if(!S.seen.has(key)){S.seen.add(key);log(`Merge at ${n.name}: ${d.no} was scanned at ${e.origins.map(o=>N[o].name).join(' and ')}. Same id, one document.`,1)}}
+ if(d.rank>e.rank){e.rank=d.rank;e.wait=0}
+ if(d.erpNo&&!e.erpNo)e.erpNo=d.erpNo;
+}
+function send(a,b,d,onArrive,col){
+ const p={a,b,t0:performance.now(),dur:reduce?60:900/speed,col,onArrive};S.pk.push(p);
+}
+function syncOK(a,b){return N[a].online&&N[b].online}
+function tick(){
+ S.min+=3;
+ // processing at the node that owns each route
+ for(const k of PEERS){
+  const n=N[k];if(!n.online)continue;
+  for(const d of n.docs.values()){
+   if(d.rank>=2||procNode(d.route)!==k)continue;
+   const target=d.route.startsWith('daily')?1:2;
+   if(d.rank>=target)continue;
+   if(++d.wait>=2){d.rank++;d.wait=0;
+    if(d.rank===1)log(`${n.name}: extracted ${d.no}, ${d.route==='hq'?'Qwen3-VL on GPU':'Qwen3.5-4B on CPU'}; lines matched to ERP codes.`);
+    if(d.rank===2)log(`${n.name}: approved ${d.no}${d.route==='dock'?' after matching it to the delivery note':''}.`);
+   }
+  }
+ }
+ // peer replication over live links
+ for(const [x,y] of LINKS)for(const [a,b] of [[x,y],[y,x]]){
+  if(!syncOK(a,b))continue;let sent=0;
+  for(const d of N[a].docs.values()){
+   const e=N[b].docs.get(d.id);
+   const newer=!e||d.rank>e.rank||(d.erpNo&&!e.erpNo)||d.origins.some(o=>!e.origins.includes(o));
+   const key=b+':'+d.id+':'+d.rank+':'+d.origins.length;
+   if(!newer||S.infl.has(key))continue;
+   S.infl.add(key);const snap={...d,origins:[...d.origins]};
+   send(a,b,snap,()=>{S.infl.delete(key);if(N[b].online)merge(b,snap)},'var(--s'+d.rank+')');
+   if(++sent>=3)break;
+  }
+ }
+ // coordinator posts to the ERP
+ const c=coord();
+ if(c)for(const d of N[c].docs.values()){
+  const key=c+':'+d.id;
+  if(d.rank!==2||S.post.has(key))continue;
+  S.post.add(key);const id=d.id,no=d.no;
+  send(c,'erp',d,()=>{
+   let erpNo=S.erp.get(id)?.erpNo;
+   if(erpNo){S.blocked++;log(`The ERP refused a second post of ${no}: idempotency key ${id} already posted as ${erpNo}.`,1)}
+   else{erpNo='ΑΠ-'+(++S.erpSeq);S.erp.set(id,{erpNo,d:{...d}});log(`${N[c].name} (coordinator) posted ${no} to the ERP as ${erpNo}.`)}
+   send('erp',c,d,()=>{S.post.delete(key);const x=N[c].docs.get(id);if(N[c].online&&x){x.rank=3;x.erpNo=erpNo}},'var(--s3)');
+  },'var(--org)');
+ }
+ render();
+}
+function layout(){
+ const W=fig.clientWidth,H=fig.clientHeight,P=W<720?NAR:WIDE;
+ for(const k in P)pos[k]=[P[k][0]*W,P[k][1]*H];
+ for(const k in P){const c=document.getElementById('c-'+k);c.style.left=pos[k][0]+'px';c.style.top=pos[k][1]+'px'}
+ drawLinks();
+}
+function drawLinks(){
+ if(!pos.hq)return;
+ const c=coord();let h='';
+ for(const [a,b] of LINKS)h+=`<line class="lk ${syncOK(a,b)?'':'cut'}" x1="${pos[a][0]}" y1="${pos[a][1]}" x2="${pos[b][0]}" y2="${pos[b][1]}"/>`;
+ if(c)h+=`<line class="lk erp" x1="${pos[c][0]}" y1="${pos[c][1]}" x2="${pos.erp[0]}" y2="${pos.erp[1]}"/>`;
+ gL.innerHTML=h;
+}
+function frame(now){
+ let h='';const keep=[];
+ for(const p of S.pk){
+  let t=(now-p.t0)/p.dur;
+  if(t>=1){try{p.onArrive()}catch(e){console.error(e)};continue}
+  keep.push(p);if(!pos[p.a])continue;t=t<.5?2*t*t:1-(-2*t+2)**2/2;
+  const x=pos[p.a][0]+(pos[p.b][0]-pos[p.a][0])*t,y=pos[p.a][1]+(pos[p.b][1]-pos[p.a][1])*t;
+  h+=`<g class="pk" transform="translate(${x.toFixed(1)},${y.toFixed(1)})"><rect x="-9" y="-11" width="18" height="22" rx="3" fill="${p.col}"/><path d="M-5 -5h10M-5 0h10M-5 5h6" stroke="#fff" stroke-width="1.6"/></g>`;
+ }
+ const arrived=keep.length!==S.pk.length;S.pk=keep;gP.innerHTML=h;
+ if(arrived)render();
+ requestAnimationFrame(frame);
+}
+const H=new Map();function setH(id,h){if(H.get(id)!==h){H.set(id,h);document.getElementById(id).innerHTML=h}}
+function render(){
+ const c=coord();
+ for(const k of PEERS){
+  const n=N[k],card=document.getElementById('c-'+k);
+  card.classList.toggle('off',!n.online);card.classList.toggle('coord',k===c);
+  document.getElementById(k+'-d').textContent=n.docs.size;
+  const missing=[...n.docs.keys()].filter(id=>!N.hq.docs.has(id)).length;
+  document.getElementById(k+'-p').textContent=k==='hq'?'':(missing?missing+' not at HQ yet':'in sync');
+  document.getElementById(k+'-c').innerHTML=k===c?'<span class="tag">Coordinator</span>':'';
+  const cb=card.querySelector('[data-close]');
+  if(cb){const w=[...n.docs.values()].filter(d=>d.route==='daily:'+k&&d.rank===1).length;cb.hidden=n.mode!=='daily';cb.textContent=`Close day (${w})`;cb.disabled=!w}
+ }
+ document.getElementById('erp-n').textContent=S.erp.size;
+ document.getElementById('erp-last').textContent=[...S.erp.values()].pop()?.erpNo||'–';
+ drawLinks();
+ const all=new Set();for(const k of PEERS)for(const id of N[k].docs.keys())all.add(id);
+ let dups=S.re;for(const id of all){let m=1;for(const k of PEERS){const d=N[k].docs.get(id);if(d)m=Math.max(m,d.origins.length)}dups+=m-1}
+ const notHq=[...all].filter(id=>!N.hq.docs.has(id)).length;
+ const M=[['Unique invoices',all.size],['Posted to the ERP',S.erp.size],['Not yet at head office',notHq,notHq>0],['Duplicate scans merged',dups],['Double posts in ERP',0,false,S.blocked?`${S.blocked} retr${S.blocked>1?'ies':'y'} refused by id`:'single coordinator']];
+ setH('mets',M.map(m=>`<div class="met${m[2]?' hot':''}"><b>${m[1]}</b><span>${m[0]}${m[3]?' · '+m[3]:''}</span></div>`).join(''));
+ setH('tabs',[...PEERS,'erp'].map(k=>`<button data-tab="${k}" aria-pressed="${k===sel}">${esc(N[k].name)} (${k==='erp'?S.erp.size:N[k].docs.size})</button>`).join(''));
+ let rows;
+ if(sel==='erp')rows=[...S.erp.entries()].reverse().map(([id,e])=>`<tr><td>${esc(e.erpNo)}</td><td><code>${id}</code></td><td>${esc(e.d.sup)}</td><td>${esc(e.d.no)}</td><td class="n">${eur(e.d.amt)}</td></tr>`);
+ else rows=[...N[sel].docs.values()].sort((a,b)=>a.rank-b.rank||a.no.localeCompare(b.no)).slice(0,40).map(d=>`<tr><td><code>${d.id}</code></td><td>${esc(d.sup)}</td><td>${esc(d.no)}</td><td class="n">${eur(d.amt)}</td><td><span class="st r${d.rank}">${RANK[d.rank]}</span></td><td>${esc(d.origins.map(o=>N[o].name).join(', '))}</td></tr>`);
+ const head=sel==='erp'?'<th>ERP no.</th><th>Invoice id</th><th>Supplier</th><th>Number</th><th>Amount</th>':'<th>Invoice id</th><th>Supplier</th><th>Number</th><th>Amount</th><th>Status</th><th>Scanned at</th>';
+ setH('ledger',rows.length?`<table class="stack"><thead><tr>${head}</tr></thead><tbody>${rows.join('')}</tbody></table>`:`<p class="empty">${sel==='erp'?'Nothing posted yet.':'No documents on this node yet. Press “Scan invoice” on a store or the tablet.'}</p>`);
+ setH('log',S.log.map(l=>`<li><time>${l.t}</time><span class="${l.w?'w':''}">${esc(l.m)}</span></li>`).join(''));
+}
+function setOnline(k,v){
+ N[k].online=v;fig.querySelector(`[data-online=${k}]`).checked=v;
+ log(`${N[k].name} ${v?'is back online and starts syncing':'lost its network; it keeps working locally'}.`,!v);
+ const after=coord();
+ if(k==='hq'&&!v&&after)log(`Election: ${N[after].name} (reputation ${N[after].rep}) becomes coordinator and takes over ERP posting.`,1);
+ if(k==='hq'&&v)log('Head office is coordinator again.');
+ render();
+}
+function closeDay(k){
+ let n=0;for(const d of N[k].docs.values())if(d.route==='daily:'+k&&d.rank===1){d.rank=2;n++}
+ log(`${N[k].name}: clerk closed the day and approved ${n} invoice${n===1?'':'s'}; they now replicate to head office.`);render();
+}
+function later(ms,f){setTimeout(f,ms/speed)}
+function preset(p){
+ if(p==='reset'){H.clear();init();return}
+ if(p==='rush'){const ks=['gly','gly','the','the','pat','tab','tab'];ks.forEach((k,i)=>later(i*450,()=>scan(k)));log('Scenario: early deliveries arrive at every site.')}
+ if(p==='dark'){log('Scenario: a storm cuts Patras and the dock tablet off. Scan on the tablet, then reconnect.',1);setOnline('pat',false);setOnline('tab',false);[0,1,2].forEach(i=>later(i*500,()=>scan('tab')));later(1600,()=>scan('pat'));later(9000,()=>{setOnline('tab',true)});later(12000,()=>setOnline('pat',true))}
+ if(p==='dup'){log('Scenario: the same supplier invoice is scanned in Glyfada and in Thessaloniki while Thessaloniki is offline.',1);setOnline('the',false);const s=scan('gly');later(600,()=>scan('the',s));later(6000,()=>setOnline('the',true))}
+ if(p==='hq'){log('Scenario: head office goes down mid-morning.',1);setOnline('hq',false);N.the.mode='auto';fig.querySelector('[data-mode=the]').value='auto';[0,1,2].forEach(i=>later(400+i*500,()=>scan(['gly','the','pat'][i])));later(14000,()=>setOnline('hq',true))}
+ render();
+}
+function setAuto(v){
+ const b=document.getElementById('auto');b.setAttribute('aria-pressed',v);b.classList.toggle('on',v);b.textContent=v?'Autoplay on':'Autoplay';
+ clearInterval(autoT);autoT=null;
+ if(v)autoT=setInterval(()=>{const k=['gly','the','pat','tab','tab'][Math.floor(Math.random()*5)];if(Math.random()<.12){const ids=[...N.hq.docs.values()];if(ids.length){const d=ids[Math.floor(Math.random()*ids.length)];const o=['gly','the','pat'].filter(x=>!d.origins.includes(x))[0];if(o){scan(o,d);return}}}scan(k)},2600/speed);
+}
+function startTick(){clearInterval(timer);timer=setInterval(tick,900/speed)}
+
+cards();
+fig.addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;if(t.dataset.scan)scan(t.dataset.scan);if(t.dataset.close)closeDay(t.dataset.close)});
+fig.addEventListener('change',e=>{const t=e.target;if(t.dataset.online)setOnline(t.dataset.online,t.checked);if(t.dataset.mode){N[t.dataset.mode].mode=t.value;log(`${N[t.dataset.mode].name} switched to “${MODES[t.value]}” for new scans.`);render()}});
+document.querySelector('header').addEventListener('click',e=>{const t=e.target.closest('button');if(!t)return;if(t.dataset.preset)preset(t.dataset.preset);if(t.id==='auto')setAuto(t.getAttribute('aria-pressed')!=='true')});
+document.getElementById('speed').addEventListener('change',e=>{speed=+e.target.value;startTick();if(autoT)setAuto(true)});
+document.getElementById('tabs').addEventListener('click',e=>{const t=e.target.closest('button');if(t){sel=t.dataset.tab;render()}});
+const ro=new ResizeObserver(layout);ro.observe(fig);
+init();layout();startTick();requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
