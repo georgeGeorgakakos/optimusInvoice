@@ -325,6 +325,8 @@ async function getVlmOcrText(
   totalPages: number;
   allResults: Record<string, VlmEngineResult>;
   structured?: any;
+  reasoning?: string;
+  elapsedSeconds?: number | null;
 } | null> {
   if (!VLM_ENABLED) return null;
 
@@ -440,6 +442,9 @@ async function getVlmOcrText(
         totalPages,
         allResults,
         structured,
+        // Wall-clock seconds the extraction service reports for this document
+        // (engine inference + its own pre/post-processing). Shown in the UI.
+        elapsedSeconds: typeof result.elapsed_seconds === "number" ? result.elapsed_seconds : null,
       };
     } else {
       console.warn(
@@ -1012,6 +1017,7 @@ export async function classifyAndExtract(
     _vlm_reasoning: (vlmResult as any).reasoning ?? "",
     _vlm_raw_text: vlmResult.text,
     _vlm_structured: vlmResult.structured ?? null,
+    _vlm_elapsed_s: (vlmResult as any).elapsedSeconds ?? null,
   };
 
   console.log(

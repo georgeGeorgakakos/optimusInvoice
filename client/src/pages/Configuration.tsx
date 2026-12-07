@@ -1,5 +1,6 @@
 import { useState, useEffect } from "react";
 import DashboardLayout from "@/components/DashboardLayout";
+import EngineSelector from "@/components/EngineSelector";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -123,7 +124,7 @@ const defaultSettings: SettingsState = {
   // VLM defaults — Surya is the safe default, the rest come from saved settings
   vlmServiceUrl: "http://localhost:8300",
   vllmUrl:       "http://localhost:8200",
-  vlmEngine:     "surya",
+  vlmEngine:     "auto",
   useNativeText: false,
 };
 
@@ -956,160 +957,11 @@ export default function Configuration() {
                 </div>
               </div>
 
-              {/* Default engine */}
-              <div className="space-y-1">
-                <Label className="text-[11px] font-medium text-slate-500">
-                  Default Engine
-                </Label>
-                <select
-                    value={(settings as any).vlmEngine ?? "auto"}
-                    onChange={e => update("vlmEngine", e.target.value)}
-                    className="w-full max-w-xs h-8 text-xs rounded-lg border border-slate-200 bg-slate-50 px-3 focus:bg-white focus:outline-none focus:ring-1 focus:ring-blue-400"
-                >
-                  <option value="auto">
-                    Auto — Surya OCR + Qwen2.5-3B semantic extraction
-                  </option>
-                  <option value="surya">
-                    Surya — Fast layout-aware OCR (10–30s)
-                  </option>
-                  <option value="qwen_vl_local">
-                    Qwen2.5-VL-3B — Alibaba vision model, image→JSON (90–120s, CPU)
-                  </option>
-                  {/* NEW — Gemma 3 4B-it parallel container on port 8500 */}
-                  <option value="gemma_vl_local">
-                    Gemma 3 4B-it — Google vision model, image→JSON (60–90s, CPU)
-                  </option>
-                  {/* NEW — Qwen3-VL-8B Q5_K_M GGUF via llama-server sidecar on port 8600 */}
-                  <option value="qwen3vl_local">
-                    Qwen3-VL-8B — newest vision model, GGUF (faster than fp32, CPU)
-                  </option>
-                  {/* NEW — Qwen3.5-4B Q4_K_M GGUF via llama-server sidecar on port 8800 (newer llama.cpp) */}
-                  <option value="qwen35_local">
-                    Qwen3.5-4B — newest multimodal model, GGUF (~half the 8B latency, CPU)
-                  </option>
-                  {/* NEW — MinerU pipeline backend (pure CPU) → Markdown → semantic_extractor */}
-                  <option value="mineru">
-                    MinerU — CPU document parser → Markdown → semantic (reader, not vision-to-JSON)
-                  </option>
-                  {/* NEW — PaddleOCR PP-StructureV3 + KIE sidecar on port 8900 */}
-                  <option value="paddle_ocr">
-                    PaddleOCR — CPU table-aware parse (PP-StructureV3) → KIE → invoice JSON
-                  </option>
-                  <option value="got_ocr2" disabled style={{color:"#94a3b8"}}>
-                    GOT-OCR2 — not available (conflicts with transformers 4.52)
-                  </option>
-                  <option value="olmocr" disabled style={{color:"#94a3b8"}}>
-                    olmOCR-2-7B — not available (requires vLLM + GPU)
-                  </option>
-                  <option value="marker" disabled style={{color:"#94a3b8"}}>
-                    Marker — not available (conflicts with current dependencies)
-                  </option>
-                  <option value="qwen_vl" disabled style={{color:"#94a3b8"}}>
-                    Qwen2.5-VL — not available (requires vLLM + GPU)
-                  </option>
-                </select>
-              </div>
-
-              {/* Engine descriptions */}
-              <div className="grid md:grid-cols-2 gap-2">
-                {[
-                  {
-                    key: "surya",
-                    label: "Surya OCR",
-                    desc: "Greek layout detection + recognition. Local CPU. 10–30s.",
-                    tag: "local",
-                    available: true,
-                  },
-                  {
-                    key: "qwen_vl_local",
-                    label: "Qwen2.5-VL-3B",
-                    desc: "Alibaba vision model — reads invoice image directly, outputs structured JSON. Local CPU. 90–120s. Run Download-VlmWheels.ps1 first to pre-cache model.",
-                    tag: "local",
-                    available: true,
-                  },
-                  // NEW — parallel Gemma 3 container on :8500
-                  {
-                    key: "gemma_vl_local",
-                    label: "Gemma 3 4B-it",
-                    desc: "Google vision model — reads invoice image directly, outputs structured JSON. Local CPU. 60–90s. Requires HuggingFace license acceptance + HF_TOKEN in .env.",
-                    tag: "local",
-                    available: true,
-                  },
-                  // NEW — MinerU pipeline backend (pure CPU document reader)
-                  {
-                    key: "mineru",
-                    label: "MinerU (pipeline)",
-                    desc: "Document parser — converts the PDF to Markdown (tables as HTML), then the semantic extractor maps it to the invoice schema. Reader, not vision-to-JSON. Pure CPU, hallucination-free. Run: pip install \"mineru[core]\".",
-                    tag: "local",
-                    available: true,
-                  },
-                  // NEW — PaddleOCR PP-StructureV3 + KIE sidecar (:8900)
-                  {
-                    key: "paddle_ocr",
-                    label: "PaddleOCR (PP-StructureV3)",
-                    desc: "Reconstructs real invoice table structure (rows/cols) via PP-StructureV3, then the KIE step maps it to invoice JSON using the local qwen35 llama-server. Greek via el_PP-OCRv5_mobile_rec. Pure CPU, offline. Pre-cache models with Download-PaddleModels.ps1.",
-                    tag: "local",
-                    available: true,
-                  },
-                  {
-                    key: "got_ocr2",
-                    label: "GOT-OCR2",
-                    desc: "Not available — conflicts with transformers>=4.52 required by Qwen2.5-VL / Gemma 3.",
-                    tag: "unavailable",
-                    available: false,
-                  },
-                  {
-                    key: "marker",
-                    label: "Marker",
-                    desc: "Not available — dependency conflicts with current image.",
-                    tag: "unavailable",
-                    available: false,
-                  },
-                  {
-                    key: "olmocr",
-                    label: "olmOCR-2-7B",
-                    desc: "Not available — requires vLLM container + GPU.",
-                    tag: "unavailable",
-                    available: false,
-                  },
-                  {
-                    key: "qwen_vl",
-                    label: "Qwen2.5-VL-7B/3B",
-                    desc: "Not available — requires vLLM container + GPU.",
-                    tag: "unavailable",
-                    available: false,
-                  },
-                ].map(e => (
-                    <div
-                        key={e.key}
-                        className={`flex items-start gap-2 p-3 rounded-lg border ${
-                            (e as any).available === false
-                                ? "border-slate-100 bg-slate-50 opacity-50"
-                                : "border-slate-100 bg-slate-50"
-                        }`}
-                    >
-                  <span
-                      className={`mt-0.5 text-[9px] font-bold px-1.5 py-0.5 rounded uppercase tracking-wide ${
-                          (e as any).tag === "unavailable"
-                              ? "bg-slate-100 text-slate-400"
-                              : (e as any).tag === "vllm"
-                                  ? "bg-violet-100 text-violet-700"
-                                  : "bg-blue-50 text-blue-700"
-                      }`}
-                  >
-                    {(e as any).tag === "unavailable" ? "off" : (e as any).tag}
-                  </span>
-                      <div>
-                        <p className={`text-xs font-semibold ${(e as any).available === false ? "text-slate-400" : "text-slate-700"}`}>
-                          {e.label}
-                        </p>
-                        <p className="text-[11px] text-slate-400 leading-snug">
-                          {e.desc}
-                        </p>
-                      </div>
-                    </div>
-                ))}
-              </div>
+              {/* Default engine — guided picker, with an advanced comparison table */}
+              <EngineSelector
+                  value={(settings as any).vlmEngine ?? "auto"}
+                  onChange={id => update("vlmEngine", id)}
+              />
             </div>
           </div>
 

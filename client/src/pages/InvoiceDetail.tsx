@@ -10,6 +10,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { trpc } from "@/lib/trpc";
+import { getProcessingTiming, fmtDuration, durationTone } from "@/lib/processingTime";
 import ProcessingTimeline from "@/components/ProcessingTimeline";
 import {
   ArrowLeft,
@@ -150,6 +151,8 @@ const TRANSLATIONS = {
     authCode:         "Auth Code",
     provider:         "Provider",
     processedAt:      "Processed At",
+    processingTime:   "Processing Time",
+    timingBreakdown:  "extraction {x} · engine {e} · queue {q}",
     notYet:           "Not yet",
     originalCopy:     "Original / Copy",
     language:         "Language",
@@ -341,6 +344,8 @@ const TRANSLATIONS = {
     authCode:         "Κωδικός Αυθεντικοποίησης",
     provider:         "Πάροχος",
     processedAt:      "Ώρα Επεξεργασίας",
+    processingTime:   "Διάρκεια Επεξεργασίας",
+    timingBreakdown:  "εξαγωγή {x} · μηχανή {e} · αναμονή {q}",
     notYet:           "Όχι ακόμα",
     originalCopy:     "Πρωτότυπο / Αντίγραφο",
     language:         "Γλώσσα",
@@ -1718,6 +1723,27 @@ export default function InvoiceDetail() {
                           label={t("processedAt")}
                           value={invoice.processedAt ? fmtDateTime(invoice.processedAt, lang) : t("notYet")}
                       />
+                      {(() => {
+                        const tm = getProcessingTiming(invoice, extractedData);
+                        if (tm.totalSeconds === null) return null;
+                        const detail = t("timingBreakdown")
+                            .replace("{x}", fmtDuration(tm.extractionSeconds))
+                            .replace("{e}", fmtDuration(tm.engineSeconds) + (tm.engine ? ` (${tm.engine})` : ""))
+                            .replace("{q}", fmtDuration(tm.queueSeconds));
+                        return (
+                            <div className="col-span-2">
+                              <p className="text-[9px] text-slate-400 uppercase tracking-wider font-semibold mb-0.5">
+                                {t("processingTime")}
+                              </p>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className={`rounded-full border px-2 py-0.5 text-xs font-semibold tabular-nums ${durationTone(tm.totalSeconds)}`}>
+                                  {fmtDuration(tm.totalSeconds)}
+                                </span>
+                                <span className="text-[11px] text-slate-500">{detail}</span>
+                              </div>
+                            </div>
+                        );
+                      })()}
                     </div>
 
                     {/* References */}

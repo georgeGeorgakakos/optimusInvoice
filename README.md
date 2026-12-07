@@ -3,25 +3,28 @@
 # 🧾 OptimusInvoice
 
 **AI invoice automation for Greek and international supplier documents, with a decentralized data layer.**
-PDF in → OCR / vision models → validated invoice JSON → product matching with rule learning → approval → ERP, stored in MySQL or in **OptimusDB** peer nodes.
+PDF in → OCR / vision models → validated invoice JSON → product matching with rule learning → approval → ERP.
 
-![Version](https://img.shields.io/badge/snapshot-2026--12--02-0f1629)
+![Version](https://img.shields.io/badge/snapshot-2026--12--07-0f1629)
+![Database](https://img.shields.io/badge/database-OptimusDB-E8472A)
 ![Node](https://img.shields.io/badge/node-22-339933)
 ![Python](https://img.shields.io/badge/python-3.11-3776AB)
-![Containers](https://img.shields.io/badge/containers-9%20(+optimusdb)-E8472A)
+![Containers](https://img.shields.io/badge/containers-9-E8472A)
 ![Engines](https://img.shields.io/badge/extraction%20engines-8%20active-1e3a5f)
-![Database](https://img.shields.io/badge/database-MySQL%20%7C%20OptimusDB-0b7a75)
 ![CPU-first](https://img.shields.io/badge/runs%20on-CPU%20%7C%20GPU-475569)
 ![License](https://img.shields.io/badge/license-MIT-7c3aed)
 
 *Optimus Research · George Georgakakos*
+*Information Management Unit (IMU) · Institute of Communication and Computer Systems (ICCS), NTUA*
 
 **[▶ Interactive demo: decentralized invoice management for a retail chain](docs/demo/decentralized-retail.html)**
 
 </div>
 
+> **Database: OptimusDB.** This deployment keeps all of its data in an **OptimusDB** node (`DB_BACKEND=optimusdb`, the default since 2026-12-07). The architecture figure still shows the MySQL option; MySQL remains in the code only to migrate old data ([§6.2](#62-database-optimusdb)).
+
 <p align="center">
-  <img src="docs/figures/optimusinvoice_architecture.drawio.svg" alt="OptimusInvoice runtime architecture: app, data layer with MySQL or OptimusDB, vlm-service dispatcher and six model sidecars" width="100%"/>
+  <img src="docs/figures/optimusinvoice_architecture.drawio.svg" alt="OptimusInvoice runtime architecture: app, OptimusDB data layer, vlm-service dispatcher and six model sidecars" width="100%"/>
 </p>
 
 ---
@@ -42,15 +45,15 @@ PDF in → OCR / vision models → validated invoice JSON → product matching w
 
 ## 1. What it does
 
-OptimusInvoice removes manual data entry for supplier invoices going into an ERP.
+OptimusInvoice removes manual data entry for supplier invoices going into an ERP (SoftOne today).
 
 * **Reads anything.** Digital PDFs are read from their text layer in under a second. Scanned documents go through **MinerU**, **Surya OCR** or **PaddleOCR PP-StructureV3**. Hard layouts can be sent to one of four local **vision-language models** (Qwen2.5-VL, Gemma 3, Qwen3-VL, Qwen3.5).
 * **Understands Greek invoices.** myDATA / ΑΑΔΕ headers (MARK, UID, authentication code, provider), ΑΦΜ / ΔΟΥ / ΓΕΜΗ, Greek number formats (`1.234,56`), the combined *Τιμολόγιο Πώλησης – Δελτίο Αποστολής*, credit notes, CMRs and dispatch notes.
 * **Checks its own work.** The invoice's arithmetic (qty × price, Σ lines, VAT, totals) is used to repair, validate and score every extraction. Vision results are flagged for review and never silently "fixed".
 * **Learns supplier codes.** A four-algorithm matcher maps supplier product codes to ERP codes. After about 3 corrections per pattern it learns a transformation rule, so matching becomes mostly automatic.
+* **Stores everything in OptimusDB.** Invoices, the processing queue, mappings, rules and settings live in the SQLite knowledge base of an **OptimusDB** node, our decentralised data store from the Swarmchestrate project ([details](docs/DATABASE_BACKENDS.md)).
 * **Runs offline on a CPU box.** All models are pre-downloaded into `./model_cache`, and every model stack lives in its own container. A GPU compose file is available for OCI A10 VMs.
-* **Survives real life.** A database-backed queue means uploads return instantly, work continues after the browser closes, and invoices are deferred (not failed) while models warm up after a restart.
-* **Goes decentralized with OptimusDB.** The data layer can run on [OptimusDB](https://github.com/georgeGeorgakakos/optimusdb), a peer-to-peer knowledge base (Go · libp2p · CRUD document stores · RDBMS + sqlite-vec). Each store, warehouse or tablet can hold its own node, keep working offline and sync with head office when the link is back ([§2](#2-optimusdb-integration), [§3](#3-decentralized-retail-scenario)).
+* **Survives real life.** A persistent queue in OptimusDB means uploads return instantly, work continues after the browser closes, and invoices are deferred (not failed) while models warm up after a restart.
 
 ---
 
@@ -74,10 +77,10 @@ OptimusInvoice removes manual data entry for supplier invoices going into an ERP
 | Level | What it does | Where | Status |
 |---|---|---|---|
 | **L1 · Catalogue push** | After an invoice completes, push its header and lines to OptimusDB as a catalogue entry (auto, per invoice, or bulk) | `server/optimusDbClient.ts`, `tryPushToOptimusDb()` in `invoiceProcessor.ts`, `optimusDb` router, Configuration → OptimusDB | ⚠️ **In `main` but not working.** It calls `/catalog/entries` and `/health`, which OptimusDB does not expose. It fails quietly (logged, non-blocking). See [§18 #14](#18-known-issues--tech-debt) |
-| **L2 · OptimusDB as the main database** | `DB_BACKEND=mysql\|optimusdb`. Every Drizzle query is translated to the node's RDBMS SQL and run through `sqldml` on one node | `server/optimusdb/` adapter, `scripts/migrate-mysql-to-optimusdb.ts`, `docs/DATABASE_BACKENDS.md` | 🧪 **Built and tested (35/35 on MariaDB and on a mock OptimusDB), not yet merged.** Delivered as `optimusdb-backend.patch` for branch `feature/optimusdb-backend`. Not yet run against a real node |
+| **L2 · OptimusDB as the main database** | `DB_BACKEND=mysql\|optimusdb`. Every Drizzle query is translated to the node's RDBMS SQL and run through `sqldml` on one node | `server/optimusdb/` adapter, `scripts/migrate-mysql-to-optimusdb.ts`, `docs/DATABASE_BACKENDS.md` | ✅ **In `main` and the default since 2026-12-07** (`DB_BACKEND=optimusdb`). Runs against the real `ghcr.io/georgegeorgakakos/optimusdb` node; 35/35 adapter tests on MariaDB and a mock node |
 | **L3 · Decentralized multi-site** | One node per site; working data stays local, finished invoices replicate as documents; one coordinator posts to the ERP | Reference design in [§3](#3-decentralized-retail-scenario) and the [interactive demo](docs/demo/decentralized-retail.html) | 📐 **Design only** |
 
-> **Today, `main` runs on MySQL only** (`server/db.ts` uses `drizzle-orm/mysql2`). L2 lands when the patch is applied; L3 builds on L2.
+> **`main` runs on OptimusDB (L2).** MySQL is kept only as a migration source. L3 builds on L2.
 
 ### 2.3 How L2 works
 
@@ -94,14 +97,14 @@ OptimusInvoice removes manual data entry for supplier invoices going into an ERP
 
 ### 2.4 What is stored where
 
-| Data | MySQL backend | OptimusDB backend (L2) | Replicates to peers? |
+| Data | MySQL (migration source only) | OptimusDB backend (L2, default) | Replicates to peers? |
 |---|---|---|---|
 | Users, configuration, queue, invoices, line items, mappings, rules, approvals | MySQL tables | `oi_*` tables in the node's RDBMS (`kbrdbms.db`) | ❌ `sqldml` writes stay on the node you call |
 | Completed invoice documents (L3) | – | CRUD document store via `crudput` | ✅ yes |
 | PDFs | `invoices.fileData` | same column in RDBMS | ❌ (L3 option: IPFS file ingest) |
 | Extraction archive | `extractions/<date>/<client>/…json` on disk | same | ❌ |
 
-### 2.5 Turning it on (after applying the patch)
+### 2.5 Turning it on
 
 ```env
 # .env in the repo root
@@ -116,7 +119,7 @@ $env:OPTIMUSDB_URL="http://localhost:8089"; pnpm db:migrate:optimusdb   # option
 .\deployDockerFull.ps1                                                  # starts optimusdb instead of optimus-mysql
 ```
 
-Set `DB_BACKEND=mysql` and redeploy to go back.
+Both are already the defaults in `.env.example` and `deployDockerFull.ps1`. Node volumes, the TinyLlama model and the upgrade steps are in [§6.2](#62-database-optimusdb).
 
 ### 2.6 Trade-offs
 
@@ -194,7 +197,7 @@ sequenceDiagram
 
 | Needed for L3 | Status |
 |---|---|
-| OptimusDB as database (L2) | 🧪 patch ready |
+| OptimusDB as database (L2) | ✅ done (default) |
 | Replace the L1 client with `crudput` / `crudget` document sync on `/swarmkb/command` | ⬜ to do |
 | Content-addressed invoice ids + status merge rule | ⬜ to do |
 | ERP posting only on the coordinator (OptimusDB `election`) | ⬜ to do |
@@ -205,39 +208,38 @@ sequenceDiagram
 
 ## 4. What's changed
 
-> The lean source snapshot has no git history. This changelog is rebuilt from the dated snapshots kept in the repo (`vlm-service/Dockerfile_28032026`, `vlm-service/Dockerfile_22062026`, `docker-compose_23062026.yml`, `docker-compose_18072026.yml`), the dates inside the docs, and the code.
+> The lean source snapshot has no git history. This changelog is rebuilt from the dated snapshots kept in the repo (`vlm-service/Dockerfile_28032026`, `vlm-service/Dockerfile_22062026`, `docker-compose_23062026.yml`, `docker-compose_18072026.yml`), from the dates inside the docs, and from code compared against the previous README (which still described the pdfplumber-only v2.0 of early 2026).
 
 ```mermaid
 timeline
     title OptimusInvoice evolution (2026)
     Early 2026   : pdfplumber + Tesseract.js extraction
                  : ML matcher + rule learning
-                 : ERP client, Electron shell
-    Feb 2026     : OptimusDB catalogue push (L1)
+                 : SoftOne client, Electron shell
     Mar 2026     : vlm-service container (Surya OCR + Qwen2.5-3B GGUF semantic LLM)
                  : Regex parser fallback (8 layouts)
     Jun 2026     : Full compose stack (app, mysql, vlm, qwen-vl, gemma-vl, mineru)
-                 : Gemma moved to llama.cpp GGUF (about 15x faster)
+                 : Gemma moved to llama.cpp GGUF (≈15× faster)
                  : Persistent queue + warm-up deferral, extraction archive
                  : Client profiles, myDATA + dispatch fields, vision validator
     Jul 2026     : Qwen3-VL-8B and Qwen3.5-4B llama-server sidecars
                  : OCI prod + GPU compose variants
     Oct 2026     : PaddleOCR PP-StructureV3 sidecar (+ optional KIE via qwen35)
                  : MinerU only as a sidecar, scans auto-routed to it
-                 : Bulk actions, ΓΕΜΗ profile lookup
-                 : OptimusDB backend adapter (L2, patch)
-    Dec 2026     : README with OptimusDB + decentralized retail design (L3)
-                 : Interactive retail demo
+                 : Bulk actions, ΓΕΜΗ profile lookup, this README
+    Dec 2026     : OptimusDB as the only database (volumes + TinyLlama fixed)
+                 : Semantic LLM actually runs again (context budget fix), compact JSON output
+                 : Gemma truncation repair, guided engine picker, new starting screen
 ```
 
 ### 4.1 Extraction stack: from one script to nine containers
 
-| Area | Before | Now |
+| Area | Before (previous README) | Now |
 |---|---|---|
 | Text PDFs | `invoice_extractor_advanced.py` via pdfplumber, spawned per request | **pdfplumber pre-flight inside `vlm-service`** (≈0.1 s). NUL/control chars are stripped at the source because they used to crash `spawn()` in matching |
 | Scanned PDFs | Tesseract.js (WASM) in Node | **MinerU sidecar** is picked automatically when healthy. **Surya 0.6.13** is the fallback. **PaddleOCR PP-StructureV3** can be selected explicitly |
-| Understanding | Regex per layout | **Qwen2.5-3B Q4_K_M semantic LLM** (llama-cpp, temp 0, `n_ctx` 4096). It waits up to **180 s** for the model on first boot, because the regex fallback produced wrong line items |
-| Vision engines | none | **qwen_vl_local** (Qwen2.5-VL-3B), **gemma_vl_local** (Gemma 3 4B GGUF), **qwen3vl_local** (Qwen3-VL-8B, llama-server b6907), **qwen35_local** (Qwen3.5-4B, llama-server b9828, reasoning off) |
+| Understanding | Regex per layout | **Qwen2.5-3B Q4_K_M semantic LLM** (llama-cpp, temp 0, `n_ctx` **8192**). It waits up to **180 s** for the model on first boot instead of 30 s, because the regex fallback produced wrong line items |
+| Vision engines | none (roadmap item) | **qwen_vl_local** (Qwen2.5-VL-3B), **gemma_vl_local** (Gemma 3 4B GGUF), **qwen3vl_local** (Qwen3-VL-8B, llama-server b6907), **qwen35_local** (Qwen3.5-4B, llama-server b9828, reasoning off) |
 | Isolation | single Python env | One container per conflicting stack: Surya needs `transformers==4.46.3`, Qwen-VL 5.4.0, MinerU torch 2.7 + transformers 4.57, Paddle 3.x, Qwen3.5 a newer llama.cpp |
 | Vision safety | n/a | `vision_postprocess.py` (number, VAT and currency repair against pdfplumber reference text) and `vision_validator.py` (**flag, never fix**, `needs_review`) |
 | Escalation | n/a | Low-confidence → Qwen-VL escalation exists but is **off by default** (`VLM_ESCALATION=0`): on CPU it can cost 30+ min per invoice |
@@ -246,11 +248,11 @@ timeline
 
 | Module | What it adds |
 |---|---|
-| `client_profile.py` + `data/client_profiles/*.json` | Per-tenant profile (e.g. `client.json`), so the parser knows **who the recipient is** and never mistakes it for the issuer. Hot-reloaded on mtime change |
-| `mydata_fields.py` | MARK, UID, authentication code and e-invoicing provider across the main Greek providers' label variants |
+| `client_profile.py` + `data/client_profiles/*.json` | Replaces the hard-coded Ferryscanner identity with a per-tenant profile (e.g. `metro.json`), so the parser knows **who the recipient is** and never mistakes it for the issuer. The file is hot-reloaded on mtime change |
+| `mydata_fields.py` | MARK, UID, authentication code and e-invoicing provider across Epsilon Net, IMPACT, SoftOne, Entersoft and Galaxy label variants (METRO PoC §6) |
 | `dispatch_fields.py` | Dispatch date, vehicle number and purpose for combined ΤΔΑ documents that classify as `invoice` |
-| `document_classifier.py` | Adds `cheque` / `unknown`, so bank cheques are no longer forced into invoice fields |
-| `arithmetic_validator.py` · `geometric_columns.py` · `ensemble_extractor.py` · `vlm_constrained.py` | The **ensemble**: geometric column reconstruction, constrained-schema VLM and the legacy parser compete, and the invoice's own arithmetic picks the winner. See [Line-item geometry](docs/OptimusInvoice_LineItemExtractionGeometry.md) |
+| `document_classifier.py` | Adds `cheque` / `unknown`, so bank cheques are no longer forced into invoice fields (e.g. an IBAN read as a total) |
+| `arithmetic_validator.py` · `geometric_columns.py` · `ensemble_extractor.py` · `vlm_constrained.py` | The **ensemble** replaces the old waterfall. Geometric (right-aligned, centre-x) column reconstruction, constrained-schema VLM and the legacy parser compete, and the invoice's own arithmetic picks the winner. Wired into the legacy `invoice_extractor_advanced.py` path. See [Line-item geometry](docs/OptimusInvoice_LineItemExtractionGeometry.md) |
 | `supplier_layout_profiles.py` | Per-supplier column x-positions, unit normalisation to myDATA units (ΤΕΜΑΧΙΟ, ΚΙΛΟ, ΛΙΤΡΟ…), success stats |
 | `semantic_extractor._normalize_number` | Multi-unit quantity fix (`1.437` vs `1,437`), VAT hallucination guard, totals reconciliation |
 
@@ -258,75 +260,105 @@ timeline
 
 | Area | What's new |
 |---|---|
-| **Persistent queue** | `invoices.process` only *enqueues*. `queueWorker.ts` claims jobs with `FOR UPDATE SKIP LOCKED` (MySQL), retries up to 3×, recovers orphaned `processing` rows on boot, and **defers without penalty** while the VLM is warming up |
-| **`invoiceProcessor.ts`** | Extraction logic moved out of the router into a reusable pipeline with live progress strings and the engine used |
-| **Extraction archive** | `extractionExporter.ts` writes every finalised extraction atomically to `extractions/<date>/<client>/<invoice>_<HHmmss>.json` |
-| **Client profile page** | `/settings/client-profile`: edit the tenant profile, or draft one from **ΓΕΜΗ Open Data** by ΑΦΜ |
+| **Persistent queue** | `invoices.process` now only *enqueues*. `queueWorker.ts` claims jobs with `FOR UPDATE SKIP LOCKED`, retries up to 3×, recovers orphaned `processing` rows on boot, and **defers without penalty** while the VLM is warming up (`VLM_NOT_READY`) |
+| **`invoiceProcessor.ts`** | Extraction logic moved out of the 1,500-line router into a reusable pipeline. It writes live progress strings and records which engine ran |
+| **Extraction archive** | `extractionExporter.ts` writes every finalised extraction atomically to `extractions/<date>/<client>/<invoice>_<HHmmss>.json` (path-traversal safe). It has its own page and API |
+| **Client profile page** | `/settings/client-profile`: edit the active tenant profile, or draft one from **ΓΕΜΗ Open Data** by ΑΦΜ |
 | **Queue page** | `/queue`: live status, retry, cancel, batch enqueue |
-| **Invoice list · Approvals** | Filter bar, bulk process / approve / delete; submit / decide / history, **duplicate auto-reject**, export |
-| **Configuration** | 8 selectable engines, a live VLM status grid with preload buttons, native-text toggle, ML thresholds, ERP connector forms, OptimusDB section |
-| **UX** | Command palette (⌘/Ctrl-K), keyboard shortcuts, CSV / XLSX export, processing timeline, landing page |
+| **Invoice list** | Filter bar, bulk selection, bulk process / approve / delete |
+| **Approvals** | Submit / decide / history, **duplicate auto-reject**, export of approved invoices |
+| **Configuration** | 8 selectable engines plus 4 shown as disabled, a live VLM status grid with preload buttons, a native-text toggle, ML thresholds, and ERP connector forms (SoftOne live; SAP B1, Dynamics and Custom are forms only) |
+| **UX** | Command palette (⌘/Ctrl-K), keyboard shortcuts + help, branded empty states, CSV / XLSX export, processing timeline, a marketing-style landing page (`/`) |
 
 ### 4.4 Operations & deployment
 
 | Script / file | Purpose |
 |---|---|
-| `deployDockerFull.ps1` | **Main deploy path.** Stages every service's Python from `server/python/` with SHA-verified copies, builds, smoke-tests and probes health. With the L2 patch it also picks MySQL or OptimusDB |
-| `deploySolutionLocal.ps1` | Local dev deploy: pnpm, MySQL, `.env`, migrations, VLM containers, then the app on the host |
-| `docker-compose.prod.yml` · `docker-compose.GPU.yml` | OCI VM (pre-loaded images, only `:3000` exposed) and OCI GPU VM (CUDA llama.cpp images) |
-| `Download-*.ps1` | One-shot, offline-first pre-downloads of weights, wheels and pinned images |
+| `deployDockerFull.ps1` | **Main deploy path.** Stages every service's Python from `server/python/` with SHA-verified copies, builds, runs smoke tests and probes health (now includes paddle-ocr) |
+| `deploySolutionLocal.ps1` | Legacy local dev deploy (starts MySQL). For OptimusDB, run the app on the host as in §15 *Development*, or use `deployDockerFull.ps1` |
+| `docker-compose.prod.yml` | OCI VM: pre-loaded images (`docker load`), only `:3000` exposed, DB and models internal |
+| `docker-compose.GPU.yml` | OCI GPU VM (e.g. VM.GPU.A10.1): CUDA llama.cpp images, `--n-gpu-layers`, NVIDIA device reservations |
+| `Download-Qwen3VL.ps1` · `Download-Qwen35.ps1` · `Download-PaddleModels.ps1` · `Download-MineruWheels.ps1` · `Download-VlmWheels.ps1` | One-shot, offline-first pre-downloads of weights, wheels and pinned images |
+| **`DB_BACKEND=optimusdb`** | The whole data layer runs on OptimusDB (SQLite KB via `sqldml`). It is the default in compose, `.env.example` and `deployDockerFull.ps1`, which also downloads the TinyLlama model the OptimusDB image needs. `pnpm db:migrate:optimusdb` copies data from an old MySQL install. See [DATABASE_BACKENDS.md](docs/DATABASE_BACKENDS.md) |
 | `Show-OptimusConfig.ps1` | Dumps `.env` (secrets masked), DB `settingsJson` and container health |
-| `compress-optimusInvoice-lean.ps1` · `git_OptimusInvoice.ps1` | Source-only ZIP and the GitHub upload helper |
-| `vLMBenchmark/` | Ollama-based kit to score candidate VLMs against your own invoices |
+| `compress-optimusInvoice-lean.ps1` · `git_OptimusInvoice.ps1` | Source-only ZIP (no `.git`, wheels or weights) and the GitHub upload helper |
+| `vLMBenchmark/` | Ollama-based kit to score candidate VLMs against your own invoices before integrating them |
+
+### 4.5 December 2026: OptimusDB-only, faster extraction, new screens
+
+| Area | Problem found | Fix |
+|---|---|---|
+| **OptimusDB container** | The node froze after opening the `kbdata` store and never started its HTTP API on 8089. Cause: the IPFS block store (`/root/swarmkbIpfs`) was not in a volume, so every container recreate deleted the blocks while the OrbitDB stores in `optimusdb-data` survived and waited forever for them | Second volume **`optimusdb-ipfs:/root/swarmkbIpfs`** in both compose files. Reset `optimusdb-data` once after upgrading (§6.2) |
+| **TinyLlama in OptimusDB** | The published image ships a **0-byte** `/models/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf`, so llama-server crash-looped (`invalid magic characters`) | Compose mounts `./optimusdb-models/…gguf` over it; `deployDockerFull.ps1` downloads it (≈640 MB) on first run |
+| **Sign-in / 404** | With no OAuth, the app signs everyone in as the built-in admin. When the database was unreachable that failed, and the app redirected to `/login`, a route that doesn't exist | `getLoginUrl()` no longer returns `/login`; `main.tsx` doesn't redirect without OAuth; the new starting screen offers a retry and says to check OptimusDB |
+| **Semantic LLM never ran** | Prompt ≈2.9k tokens + fixed `max_tokens=1500` > `n_ctx` 4096 → *every* invoice fell back to the regex parser (`Requested tokens (4356) exceed context window`) | `semantic_extractor.py` measures the prompt, trims long texts head+tail, gives the answer the remaining room; `LLAMA_N_CTX=8192`, `SEMANTIC_MAX_TOKENS=2048` |
+| **Speed (paper §8)** | Pretty-printed JSON with ~30 mostly-null party keys; `LLAMA_N_BATCH` / `LLAMA_N_THREADS_BATCH` set but never passed to llama.cpp | Compact single-line JSON with null keys omitted (restored after parsing, so downstream is unchanged); batch settings passed through; per-call token stats logged and stored as `_semantic_tokens` |
+| **Gemma empty result** | `GEMMA_MAX_NEW_TOKENS=512` cut the JSON before the totals, and the repair step turned a half-written key into invalid JSON, discarding everything | Trim-to-last-complete-field repair; compact prompt with totals before line items; `GEMMA_MAX_NEW_TOKENS=1536` |
+| **Gemma accuracy & speed** | On a digital PDF Gemma read digits from pixels (wrong ΑΦΜ, year, street) and ignored the compact-output instruction (indented JSON full of nulls) | **Text grounding:** the PDF's text layer goes into the prompt with the image, and Gemma is told to copy values from it (`GEMMA_TEXT_GROUNDING=1`). **JSON grammar:** optional schema grammar (`GEMMA_JSON_GRAMMAR=1`). **Off by default**: on Gemma's ~262k-token vocabulary it made generation ~6× slower (1.1 tok/s); nulls are dropped after parsing instead. Context 8192; answer budget sized to the remaining room; token stats in the log |
+| **Processing time per invoice** | A Gemma run took ~9 minutes and the GUI showed no duration | Every invoice now records its timing in `extractedData._timing`. The **Invoices** list shows a coloured chip per row (green < 1 min, amber < 4 min, red above) with a tooltip, and the invoice page shows **Processing Time** with the extraction · engine · queue breakdown. CSV export has a `Processing Time (s)` column. The Gemma log now splits `image+prompt` time from `generation` time and tok/s. Only invoices processed after this update show the breakdown |
+| **Gemma never saw the PDF text** | `pdfplumber` was not installed in the Gemma image, so the native-text read failed silently: no text grounding, no ΑΦΜ/VAT cross-check, and the debug panel showed the model's JSON as "Raw OCR text" | `pdfplumber` added to `gemma-vl-service/Dockerfile` (wheels were already downloaded). The log line `[GemmaVL] Inference start … grounded=yes` confirms it. Prompt reworded to *leave keys out* (the grammar can't forbid the string `"null"`); `"null"`-like strings are cleaned after parsing |
+| **Configuration → engine** | One long dropdown with unmeasured timings | **Guided picker** (3 questions → recommendation + why + processing path) with an **Advanced** comparison table; every speed figure says where it comes from (`client/src/components/EngineSelector.tsx`) |
+| **Starting screen** | Generic sign-in card | Split layout with the read → match → post story and the **IMU / ICCS** affiliation (logos in `client/public/logos/`) |
+| **vlm memory cap** | `mem_limit` sat inside `environment:` | Moved to service level for `vlm` (other services: §18 #2) |
+| **Extractions page empties** | `/app/extractions` (the JSON exports listed on the Extractions page) was not a volume, so every app rebuild/recreate deleted them | Named volume **`extractions:/app/extractions`** in all three compose files. Files lost before this change cannot be recovered; reprocess the invoices to regenerate them |
+| **Greek myDATA invoices** | Vision models took the 15-digit ΜΑΡΚ as the invoice number; line `totalPrice` was ambiguous between "Αξία" and "Τελ. Αξία" | Both prompts now map Σειρά + Α.Α. → invoiceNumber ("Α 62"), ΜΑΡΚ → mark, line total = net "Αξία", Παρακρατούμενοι → withholding, Πληρωτέο → payable |
+
+### 4.6 What this README fixes
+
+The previous README described pdfplumber + scikit-learn only, two containers at most, `pnpm` on the host, a "batch queue" that was still on the roadmap, and an OAuth redirect loop as the top issue. It had no engine table, no queue, no sidecars, no client profiles and no links to the 13 other documents in the repo. Everything below reflects the code in this snapshot.
 
 ---
 
 ## 5. Documentation map
+
+Start here, then go deeper in the specialised docs. *Status* says how far each one matches the current code.
 
 ```mermaid
 flowchart LR
     R["README.md - you are here"]
     R --> A["Architecture and models"]
     R --> P["Pipeline internals"]
-    R --> D["Data layer"]
     R --> O["Build and ops"]
     R --> F["Roadmap and research"]
     A --> A1["architecture.md"]
     A --> A2["VLM AI Extraction Stack"]
     A --> A3["MODEL_VERSIONS"]
-    A --> A4["GEMMA_BACKENDS / WHY_LLAMA_CPP"]
+    A --> A4["GEMMA_BACKENDS"]
+    A --> A5["WHY_LLAMA_CPP"]
+    A --> A6["VLM_ARCHITECTURE"]
     P --> P1["Document handling"]
     P --> P2["BACKEND_PIPELINE"]
     P --> P3["Line-item geometry"]
-    D --> D1["DATABASE_BACKENDS (L2 patch)"]
-    D --> D2["demo/decentralized-retail.html"]
-    D --> D3["Technical doc"]
+    P --> P4["Technical doc"]
     O --> O1["BUILD_OUTPUT"]
+    O --> O2["CommandHowTo.txt"]
+    O --> O3["DATABASE_BACKENDS"]
     F --> F1["BACKEND_FEATURE_SPECS"]
     F --> F2["vLMBenchmark README"]
     style R fill:#E8472A,color:#fff,stroke:#E8472A
-    style D fill:#0b7a75,color:#fff
 ```
 
 | Document | What it covers | Status |
 |---|---|---|
 | [`docs/demo/decentralized-retail.html`](docs/demo/decentralized-retail.html) | Interactive simulation of the L3 retail design (§3) | 🟢 New |
-| `docs/DATABASE_BACKENDS.md` | MySQL vs OptimusDB backend: adapter, storage, migration, trade-offs | 🧪 Arrives with the L2 patch |
-| [`architecture.md`](architecture.md) | Engine → container routing, proxy URLs per deploy path, CPU timings | 🟡 Missing qwen3vl, qwen35, mineru, paddle |
-| [`docs/OptimusInvoiceVLMAIExtractionStack.md`](docs/OptimusInvoiceVLMAIExtractionStack.md) | Container topology, routing, models & versions, tuning | 🟡 Jun 2026, 5-container era |
-| [`docs/MODEL_VERSIONS.md`](docs/MODEL_VERSIONS.md) | Library versions read from running containers, and why each model was chosen | 🟡 Needs Qwen3-VL, Qwen3.5, MinerU, Paddle rows |
-| [`docs/GEMMA_BACKENDS.md`](docs/GEMMA_BACKENDS.md) | transformers bf16 vs llama.cpp Q4_K_M for Gemma 3 | 🟢 Current |
-| [`docs/WHY_LLAMA_CPP.md`](docs/WHY_LLAMA_CPP.md) | Why GGUF/llama.cpp is the production backend on CPU | 🟢 Current |
-| [`docs/VLM_ARCHITECTURE.md`](docs/VLM_ARCHITECTURE.md) | The original 2-container split | 🔴 Historical |
-| [`docs/OptimusInvoice_docHandling.md`](docs/OptimusInvoice_docHandling.md) | Code-level trace of the text path | 🟡 Predates MinerU, Paddle |
-| [`docs/BACKEND_PIPELINE.md`](docs/BACKEND_PIPELINE.md) | Upload vs process phases, Python script reference | 🟡 Describes inline processing (now queued) |
+| [`architecture.md`](architecture.md) | Engine → container routing, proxy URLs per deploy path, why Qwen / Gemma are separate, CPU timings | 🟡 Covers surya, got_ocr2, semantic, qwen_vl_local, gemma. Missing qwen3vl, qwen35, mineru, paddle |
+| [`docs/OptimusInvoiceVLMAIExtractionStack.md`](docs/OptimusInvoiceVLMAIExtractionStack.md) | Container topology, routing, models & versions, engine selection, native-text switch, tuning, deploy (Mermaid) | 🟡 Jun 2026, 5-container era. Lists Gemma as broken |
+| [`docs/MODEL_VERSIONS.md`](docs/MODEL_VERSIONS.md) | Exact library versions read from running containers, and **why** each model was chosen | 🟡 Verified 2026-06-20. Needs Qwen3-VL, Qwen3.5, MinerU, Paddle rows |
+| [`docs/GEMMA_BACKENDS.md`](docs/GEMMA_BACKENDS.md) | transformers bf16 vs llama.cpp Q4_K_M for Gemma 3: ≈15× faster, 2.4× less RAM | 🟢 Current |
+| [`docs/WHY_LLAMA_CPP.md`](docs/WHY_LLAMA_CPP.md) | Why GGUF/llama.cpp is the production backend on CPU (memory bandwidth, K-quants, SIMD) | 🟢 Current. The same rationale drives Qwen3-VL and Qwen3.5 |
+| [`docs/VLM_ARCHITECTURE.md`](docs/VLM_ARCHITECTURE.md) | The original 2-container split (Surya vs Qwen2.5-VL) | 🔴 Historical. Still carries old branding |
+| [`docs/OptimusInvoice_docHandling.md`](docs/OptimusInvoice_docHandling.md) | Code-level trace of the text path: pdfplumber / Surya → semantic LLM → regex fallback → Node assembly | 🟡 Accurate for Path A. Predates MinerU, Paddle and the 180 s wait |
+| [`docs/BACKEND_PIPELINE.md`](docs/BACKEND_PIPELINE.md) | Upload vs process phases, Python script reference, doc-type branches, auto-accept | 🟡 Mar 2026. Describes inline processing (now queued) |
 | [`docs/OptimusInvoice_LineItemExtractionGeometry.md`](docs/OptimusInvoice_LineItemExtractionGeometry.md) | Geometric columns, constrained VLM, arithmetic validator, ensemble | 🟢 Current |
-| [`docs/OptimusInvoice_TechnicalDoc.md`](docs/OptimusInvoice_TechnicalDoc.md) | File-by-file reference, DB schema, tRPC routers, ERP & OptimusDB (L1) | 🟡 v2.0 Mar 2026 |
-| [`docs/BUILD_OUTPUT.md`](docs/BUILD_OUTPUT.md) | Web vs Electron builds | 🟢 Current |
-| [`BACKEND_FEATURE_SPECS.md`](BACKEND_FEATURE_SPECS.md) | RBAC, audit log, duplicate/fraud detection, FX | 🟢 Roadmap |
-| [`vLMBenchmark/README.md`](vLMBenchmark/README.md) | Benchmark VLMs on your invoices via Ollama | 🟢 Standalone tool |
+| [`docs/OptimusInvoice_TechnicalDoc.md`](docs/OptimusInvoice_TechnicalDoc.md) | File-by-file reference, DB schema, tRPC routers, SoftOne & OptimusDB integration | 🟡 v2.0 Mar 2026. Good for schema and ERP. Pre-queue and pre-sidecar |
+| [`docs/DATABASE_BACKENDS.md`](docs/DATABASE_BACKENDS.md) | The OptimusDB backend: how the adapter works, running the node, migrating from MySQL, limits | 🟢 Current |
+| [`docs/BUILD_OUTPUT.md`](docs/BUILD_OUTPUT.md) | Web vs Electron builds, `dist/`, `dist-client/`, `dist-server/`, `dist-electron/` | 🟢 Current |
+| [`BACKEND_FEATURE_SPECS.md`](BACKEND_FEATURE_SPECS.md) | Specs for RBAC roles, immutable audit log, duplicate/fraud detection, FX | 🟢 Roadmap |
+| [`vLMBenchmark/README.md`](vLMBenchmark/README.md) | Benchmark VLMs on your invoices via Ollama, with ground-truth scoring | 🟢 Standalone tool |
+| [`vlm-service/CommandHowTo.txt`](vlm-service/CommandHowTo.txt) | Raw build / run / test commands for the VLM image | 🔴 Pre-compose |
+| [`docs/README_optimusInvoice.docx`](docs/README_optimusInvoice.docx) | Word export of the v2.0 technical documentation | 🔴 Mar 2026 |
 
-**Figures** live in [`docs/figures/`](docs/figures). The three architecture figures (`optimusinvoice_architecture`, `optimusdb_data_layer`, `decentralized_retail_topology`) are **`.drawio.svg`** files: GitHub shows them as images, and diagrams.net or the VS Code *Draw.io Integration* extension opens them as editable diagrams. `readme_extraction_paths.svg` is hand-written SVG. `readme_architecture.svg` is superseded by `optimusinvoice_architecture.drawio.svg`; the other figures show the Mar–Jun 2026 design.
+**Figures** live in [`docs/figures/`](docs/figures). The three architecture figures (`optimusinvoice_architecture`, `optimusdb_data_layer`, `decentralized_retail_topology`) are **`.drawio.svg`** files: GitHub shows them as images, and diagrams.net or the VS Code *Draw.io Integration* extension opens them as editable diagrams. `readme_extraction_paths.svg` is hand-written SVG; `readme_architecture.svg` is superseded by `optimusinvoice_architecture.drawio.svg`. The older figures (`architecture.png`, `pipeline_flow.svg`, `python_scripts.svg`, `optimus_deployment_map.svg`, `optimusinvoice_document_handling_map.svg`, `ERFlow_InvoiceAutomation*.mmd/png`) show the Mar–Jun 2026 design and are still referenced by the docs above.
 
 ---
 
@@ -336,44 +368,69 @@ flowchart LR
 
 All services join the external Docker network **`optimus_ai_net`**. Model weights are bind-mounted from **`./model_cache`** and run offline (`HF_HUB_OFFLINE=1`).
 
-| Service | Container | Port (host → internal) | Role | Model / runtime |
-|---|---|---|---|---|
-| `app` | `optimus-app` | 3000 → 3000 | React UI, tRPC API, queue worker, Python ML matcher | Node 22 · Express 4 · tRPC 11 |
-| `mysql` | `optimus-mysql` | 3306 → 3306 | Data store **and** job queue (default backend) | MySQL 8.0 · Drizzle |
-| `optimusdb` *(L2 patch, profile `optimusdb`)* | `optimusdb` | 8089 · 4001 | Data store + queue in the node's RDBMS; P2P link to other sites | OptimusDB (Go · libp2p · CRUD stores · RDBMS) |
-| `vlm` | `vlm-service` | **8300 → 8100** | Dispatcher, pdfplumber, Surya, semantic LLM, regex, validators | Surya 0.6.13 · llama-cpp-python 0.3.16 · Qwen2.5-3B Q4_K_M |
-| `qwen-vl` | `optimus_qwen_vl` | 8400 | Vision → JSON | Qwen2.5-VL-3B · transformers 5.4 · fp32 CPU |
-| `gemma-vl` | `optimus_gemma_vl` | 8500 | Vision → JSON | gemma-3-4b-it Q4_K_M + mmproj · llama-cpp-python |
-| `qwen3vl` | `optimus_qwen3vl` | 8600 | Vision → JSON | Qwen3-VL-8B Q4_K_M · `llama.cpp:server-b6907` |
-| `qwen35` | `optimus_qwen35` | 8800 | Vision → JSON, **and** the KIE LLM for Paddle | Qwen3.5-4B Q4_K_M · `llama.cpp:server-b9828` |
-| `mineru-service` | `optimus_mineru` | 8700 | Reader: PDF → Markdown | MinerU `pipeline`, CPU |
-| `paddle-ocr` | `optimus_paddle_ocr` | 8900 | Reader (Path A), or reader + KIE (Path B) | PP-StructureV3 · `el_PP-OCRv5_mobile_rec` |
+| Service | Container | Port (host → internal) | Role | Model / runtime | In compose |
+|---|---|---|---|---|---|
+| `app` | `optimus-app` | 3000 → 3000 | React UI, tRPC API, queue worker, Python ML matcher | Node 22 · Express 4 · tRPC 11 | local · prod · GPU |
+| `optimusdb` | `optimusdb` | 8089 → 8089 (prod: internal) | **Data store and job queue** (profile `optimusdb`). Volumes `optimusdb-data` + `optimusdb-ipfs`; TinyLlama GGUF mounted from `./optimusdb-models/` | OptimusDB (Go, libp2p, OrbitDB) · SQLite KB via `sqldml` · TinyLlama via llama-server | local · prod · GPU |
+| `mysql` | `optimus-mysql` | 3306 → 3306 | *Legacy*, only to migrate old data (profile `mysql`) | MySQL 8.0 | local · prod · GPU |
+| `vlm` | `vlm-service` | **8300 → 8100** | Dispatcher, pdfplumber, Surya, semantic LLM, regex, validators | Surya 0.6.13 · transformers 4.46.3 · llama-cpp-python 0.3.16 · Qwen2.5-3B-Instruct Q4_K_M | local · prod · GPU |
+| `qwen-vl` | `optimus_qwen_vl` | 8400 | Vision → JSON | Qwen2.5-VL-3B-Instruct · transformers 5.4 · fp32 CPU | local only |
+| `gemma-vl` | `optimus_gemma_vl` | 8500 | Vision → JSON | gemma-3-4b-it Q4_K_M + mmproj f16 · llama-cpp-python | local · prod · GPU |
+| `qwen3vl` | `optimus_qwen3vl` | 8600 | Vision → JSON | Qwen3-VL-8B-Instruct Q4_K_M + mmproj F16 · `llama.cpp:server-b6907` | local · prod · GPU |
+| `qwen35` | `optimus_qwen35` | 8800 | Vision → JSON, **and** the KIE LLM for Paddle | Qwen3.5-4B Q4_K_M + mmproj F16 · `llama.cpp:server-b9828` · reasoning off | local · prod · GPU |
+| `mineru-service` | `optimus_mineru` | 8700 | Reader: PDF → Markdown (tables as HTML) | MinerU `pipeline` backend, CPU · torch 2.7 · transformers 4.57 | local · prod · GPU |
+| `paddle-ocr` | `optimus_paddle_ocr` | 8900 | Reader (Path A), or reader + KIE (Path B) | PP-StructureV3 · `el_PP-OCRv5_mobile_rec` · PP-DocLayout-S | **local only** |
 
-> **Why so many containers?** These stacks pin mutually incompatible versions of `transformers`, torch and llama.cpp. Every new model gets **a new sidecar with the same HTTP contract** (`GET /health`, `POST /extract-pdf`), never a change to `vlm-service`'s environment.
+> **Why so many containers?** These stacks pin mutually incompatible versions of `transformers` (4.46.3 vs 4.57 vs 5.4), torch and llama.cpp. Qwen3.5 needs a newer llama.cpp than Qwen3-VL's pinned build. Every new model therefore gets **a new sidecar with the same HTTP contract** (`GET /health`, `POST /extract-pdf`), never a change to `vlm-service`'s environment.
 
-### 6.2 Hardware baseline
+### 6.2 Database: OptimusDB
 
-CPU-only reference box: **12 cores / 64 GB RAM**, no GPU. Each heavy model runs single-stream (`--parallel 1`, `WORKER_CONCURRENCY=1`). A GPU raises throughput; see `docker-compose.GPU.yml` (Qwen3.5-4B ≈ 4–6 GB VRAM, Qwen3-VL-8B ≈ 8–10 GB).
+OptimusInvoice runs on **OptimusDB** (`DB_BACKEND=optimusdb`, `COMPOSE_PROFILES=optimusdb`). Drizzle stays the only data-access layer: the `mysql-proxy` driver hands every statement to `server/optimusdb/`, which translates the few MySQL-only constructs to SQLite, inlines parameters safely and sends them to OptimusDB's `sqldml` command. The `oi_*` tables are created from `drizzle/schema.ts` on startup, and the queue claim uses an optimistic conditional `UPDATE` instead of `FOR UPDATE SKIP LOCKED`.
+
+**Running the node** (`optimusdb` service, image `ghcr.io/georgegeorgakakos/optimusdb:latest`):
+
+| Item | Value | Why |
+|---|---|---|
+| HTTP API | `:8089/swarmkb/command` | App endpoint (`OPTIMUSDB_URL`, `OPTIMUSDB_CONTEXT=swarmkb`); healthcheck runs `SELECT 1` |
+| Volume `optimusdb-data` | `/root/.cache/optimusdb` | SQLite KB (`oi_*` tables), OrbitDB stores and cache |
+| Volume `optimusdb-ipfs` | `/root/swarmkbIpfs` | IPFS block store. **Must persist together with `optimusdb-data`**, or the node hangs after `kbdata` on the next recreate |
+| Bind mount | `./optimusdb-models/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf` → `/models/…` | The image's own file is an empty placeholder |
+| Expected warnings | `[MESH] Coverage insufficient`, `EMS connect failed` | Single node, no peers or EMS broker; harmless |
+
+**Upgrading an install created before 2026-12-07:** the old `optimusdb-data` volume no longer matches its (deleted) IPFS blocks. Back it up and recreate it once:
+
+```powershell
+docker rm -f optimusdb
+docker run --rm -v optimusinvoice_optimusdb-data:/v -v ${PWD}:/b alpine tar czf /b/optimusdb-data-backup.tgz -C /v .
+docker volume rm optimusinvoice_optimusdb-data
+docker compose up -d optimusdb      # wait for 8080 (TinyLlama) and 8089 (API), then: docker restart optimus-app
+```
+
+**MySQL** remains in the code only as a migration source: `pnpm db:migrate:optimusdb` copies an old MySQL database into OptimusDB. Details and trade-offs (node-local storage, one writer per table prefix) are in **[docs/DATABASE_BACKENDS.md](docs/DATABASE_BACKENDS.md)**.
+
+### 6.3 Hardware baseline
+
+CPU-only reference box: **12 cores / 64 GB RAM**, no GPU. Each heavy model runs single-stream (`--parallel 1`, `WORKER_CONCURRENCY=1`), because one invoice already saturates the cores. A GPU raises throughput; see `docker-compose.GPU.yml` (Qwen3.5-4B ≈ 4–6 GB VRAM, Qwen3-VL-8B ≈ 8–10 GB).
 
 ---
 
 ## 7. Extraction engines
 
-Selected under **Configuration → VLM / AI Extraction Engines** (stored per user in `settingsJson.vlmEngine`; `VLM_ENGINE` is only the default).
+Selected under **Configuration → VLM / AI Extraction Engines**: a **guided picker** asks what the invoices look like (digital / scanned / photo), whether speed or accuracy matters more and whether layouts are hard, then recommends an engine and shows its processing path. **Advanced: compare all engines** opens the full comparison table. The choice is stored per user in `settingsJson.vlmEngine`, and `VLM_ENGINE` (default `auto`) is only the default.
 
 | Engine key | Path | What runs | Best for | Status |
 |---|---|---|---|---|
 | `auto` / `surya` | A | pdfplumber → *(scanned)* MinerU if healthy, else Surya → semantic LLM | **Default.** Digital PDFs are instant and exact | ✅ |
-| `mineru` | A | MinerU Markdown → semantic LLM (Surya fallback) | Scanned docs, complex tables | ✅ |
-| `paddle_ocr` | A or B | PP-StructureV3 Markdown → semantic LLM, or JSON via qwen35 with KIE on | Table-heavy Greek invoices | ✅ |
-| `qwen35_local` | B | Qwen3.5-4B vision via llama-server | Hard layouts, ≈ half the latency of the 8B | ✅ |
+| `mineru` | A | MinerU Markdown → semantic LLM (Surya fallback) | Scanned docs, complex tables, no hallucination | ✅ |
+| `paddle_ocr` | A or B | PP-StructureV3 Markdown → semantic LLM (KIE off, the compose default). With `PADDLE_KIE_BACKEND=llama_server` it emits JSON via qwen35 | Table-heavy Greek invoices | ✅ new |
+| `qwen35_local` | B | Qwen3.5-4B vision via llama-server | Hard layouts. ≈ half the latency of the 8B | ✅ new |
 | `qwen3vl_local` | B | Qwen3-VL-8B vision via llama-server | Hardest layouts, stamps, overlaps | ✅ |
-| `gemma_vl_local` | B | Gemma 3 4B-it GGUF | Second, independent vision opinion | ⚠️ Re-verify (last seen returning 0 chars) |
-| `qwen_vl_local` | B | Qwen2.5-VL-3B transformers fp32 | Reference vision model. Slow | ✅ (local compose only) |
-| `got_ocr2` · `marker` · `olmocr` · `qwen_vl` | – | – | – | ❌ disabled in UI |
+| `gemma_vl_local` | B | Gemma 3 4B-it GGUF via llama-cpp-python | Second, independent vision opinion | ✅ output cap 1536 + truncation repair (Dec 2026); ≤2.5 min/page measured |
+| `qwen_vl_local` | B | Qwen2.5-VL-3B transformers fp32 | Reference vision model. Slow (≈0.7 tok/s) | ✅ (local compose only) |
+| `got_ocr2` · `marker` · `olmocr` · `qwen_vl` | – | – | – | ❌ disabled in UI: dependency conflicts or need vLLM + GPU |
 
-**Path A = read, then understand.** A reader produces text or Markdown, and the semantic LLM maps it to the invoice schema.
-**Path B = see and answer.** A vision model returns invoice JSON directly, which is post-processed and validated, with problems flagged rather than overwritten.
+**Path A = read, then understand.** A reader produces text or Markdown, and the in-container semantic LLM maps it to the invoice schema with the full text-path validation.
+**Path B = see and answer.** A vision model returns invoice JSON directly. It is then post-processed and validated, with problems flagged rather than overwritten.
 
 ---
 
@@ -413,9 +470,9 @@ flowchart TD
     style OUT fill:#E8472A,color:#fff
 ```
 
-On the Node side, `python-integration.ts → classifyAndExtract()` checks the VLM health endpoint (throwing `VlmNotReadyError` during warm-up), sends the PDF to `/extract-pdf`, classifies the document type and assembles the extraction with its audit trail (`_vlm_engine`, `_vlm_extraction_method`, `_vlm_raw_text`, `_vlm_structured`).
+On the Node side, `python-integration.ts → classifyAndExtract()` checks the VLM health endpoint (and throws a `VlmNotReadyError` during warm-up). It sends the multipart PDF to `/extract-pdf` with `extract_invoice=1`, classifies the document type, and assembles the extraction object along with its audit trail (`_vlm_engine`, `_vlm_extraction_method`, `_vlm_raw_text`, `_vlm_structured`).
 
-**Confidence.** The regex path starts at 40, the semantic path at 80; both add points for found fields. Vision validation lowers confidence when the numbers don't reconcile.
+**Confidence.** The regex path starts at 40 and adds up to 100 from found fields. The semantic path starts at 80 and adds items, total and parties. Vision validation lowers confidence when the numbers don't reconcile.
 
 ---
 
@@ -427,9 +484,10 @@ sequenceDiagram
     actor U as User
     participant UI as React UI
     participant API as tRPC (app)
-    participant DB as MySQL or OptimusDB
+    participant DB as OptimusDB
     participant W as Queue worker
     participant V as vlm-service
+    participant S as Sidecar
     participant PY as Python ML
     U->>UI: drop PDFs
     UI->>API: invoices.upload (base64)
@@ -437,23 +495,27 @@ sequenceDiagram
     UI->>API: invoices.process / batchEnqueue
     API->>DB: status=queued (returns instantly)
     loop every WORKER_IDLE_MS
-        W->>DB: claim next job
+        W->>DB: claim next (conditional UPDATE)
     end
     W->>V: GET /health
     alt models still loading
         W->>DB: re-queue at back (no retry counted)
     else ready
         W->>V: POST /extract-pdf
+        opt Path B or reader engine
+            V->>S: proxy PDF
+            S-->>V: JSON or Markdown
+        end
         V-->>W: invoice JSON + method + text
-        W->>DB: line items · progress · engine
+        W->>DB: line items · progress strings · engine
         W->>PY: ml_product_matcher_v2 (per line)
         PY-->>W: candidates + confidence
-        W->>DB: auto-accept at or above threshold · status=review_needed
-        W->>W: write extractions/…json · OptimusDB push (L1) · notify
+        W->>DB: auto-accept ≥ threshold · status=review_needed
+        W->>W: write extractions/…json · notify
     end
     U->>UI: review, correct, approve
     UI->>API: products.confirmMatch → rule learning
-    UI->>API: approvals.decide → post to ERP
+    UI->>API: approvals.decide → softone.createInvoice
 ```
 
 ```mermaid
@@ -464,7 +526,8 @@ stateDiagram-v2
     processing --> queued: VLM warming up (no penalty)
     processing --> queued: error, retries left
     processing --> failed: retries exhausted
-    processing --> review_needed: invoice / credit note / cheque / unknown
+    processing --> review_needed: invoice / credit note extracted
+    processing --> review_needed: cheque / unknown document
     processing --> completed: CMR / dispatch note
     queued --> pending: cancelQueued
     failed --> queued: retry
@@ -472,18 +535,20 @@ stateDiagram-v2
     completed --> [*]
 ```
 
-| Type | Line items | ML matching | Final status |
-|---|---|---|---|
-| `invoice`, `credit_note` | ✅ | ✅ per line, auto-accept ≥ `autoAcceptThreshold` (default **90**) | `review_needed` |
-| `dispatch_note` | goods list | – | `completed` |
-| `cmr` | – | – | `completed` |
-| `cheque`, `unknown` | – | – | `review_needed` |
+**Document-type branches** (in `invoiceProcessor.ts`):
+
+| Type | Line items | ML matching | Stored as | Final status |
+|---|---|---|---|---|
+| `invoice`, `credit_note` | ✅ | ✅ per line, auto-accept ≥ `autoAcceptThreshold` (default **90**) | `invoiceLineItems` + `extractedDataJson` | `review_needed` |
+| `dispatch_note` | goods list | – | JSON fields | `completed` |
+| `cmr` | – | – | sender / carrier / consignee / goods JSON | `completed` |
+| `cheque`, `unknown` | – | – | reason in `extractedDataJson` | `review_needed` |
 
 ---
 
 ## 10. Product matching & rule learning
 
-`ml_product_matcher_v2.py` runs once per line item:
+`ml_product_matcher_v2.py` runs once per line item, called as a Python child process from the app:
 
 | Priority | Algorithm | Confidence |
 |---|---|---|
@@ -492,7 +557,7 @@ stateDiagram-v2
 | 3 | Fuzzy code similarity (`difflib`) | 40–74 |
 | 4 | Description similarity | 20–60 |
 
-`rule_learning_engine.py` creates a rule after **3 confirmations** of the same pattern (`prefix_addition`, `prefix_removal`, `suffix_addition`, `suffix_removal`, `separator_removal`, `character_replacement`, `regex_pattern`).
+`rule_learning_engine.py` watches corrections (`products.confirmMatch`) and creates a rule after **3 confirmations** of the same pattern: `prefix_addition`, `prefix_removal`, `suffix_addition`, `suffix_removal`, `separator_removal`, `character_replacement` or `regex_pattern`.
 
 | Invoice | Supplier code | User picks | System |
 |---|---|---|---|
@@ -501,29 +566,29 @@ stateDiagram-v2
 | #3 | `75001` | `317-75001` | ✅ rule: add prefix `317-` |
 | #4+ | any | – | applied automatically |
 
-In the decentralized design (§3.5) these rules replicate, so a rule learned in one store applies in all of them.
+Rules and mappings can be edited in **Knowledge Base** and **Rule Learning**. ERP catalogue import and auto-mapping live under **ERP Data Model**.
 
 ---
 
 ## 11. Multi-client profiles & ΓΕΜΗ lookup
 
-Each deployment serves **one receiving client** (e.g. client Name). The profile tells the parsers what *that* client looks like, so its name and address are never extracted as the supplier.
+Each deployment serves **one receiving client** (the operator, e.g. METRO or Ferryscanner). The profile tells the parsers what *that* client looks like, so its name and address are never extracted as the supplier.
 
 ```json
 {
-  "clientName": "ClientName",
-  "clientVats": ["EL1234567"],
-  "clientNamePatterns": ["ClientName\\s*SA", "ClientName\\s*SA"],
-  "clientAddressPatterns": ["Address\\s+\\d+"],
-  "skipIssuerPatterns": ["CLIENT", "CLIENT"],
+  "clientName": "METRO AEBE",
+  "clientVats": ["EL094325446"],
+  "clientNamePatterns": ["METRO\\s*AEBE", "ΜΕΤΡΟ\\s*ΑΕΒΕ"],
+  "clientAddressPatterns": ["Σώρου\\s+\\d+"],
+  "skipIssuerPatterns": ["METRO", "ΜΕΤΡΟ"],
   "managerPatterns": []
 }
 ```
 
-* **Location:** `OPTIMUS_CLIENT_PROFILE_PATH`, then `OPTIMUS_CLIENT_PROFILE`, then `data/client_profiles/active.json`.
-* **Hot reload:** a save from the UI applies to the next invoice without a restart.
-* **ΓΕΜΗ:** `clientProfile.lookupByVat` drafts a profile from an ΑΦΜ via the Business Portal Open Data API (`BUSINESS_PORTAL_API_KEY`).
-* **No profile loaded** = fully generic extraction.
+* **Location:** `OPTIMUS_CLIENT_PROFILE_PATH`, then `OPTIMUS_CLIENT_PROFILE` (compose: `/app/data/client_profiles/metro.json`), then `data/client_profiles/active.json`. The folder is bind-mounted into both `app` and `vlm`.
+* **Hot reload:** `client_profile.py` watches the file's mtime, so a save from the UI applies to the next invoice without a restart.
+* **ΓΕΜΗ:** `clientProfile.lookupByVat` calls the Business Portal Open Data API (`BUSINESS_PORTAL_API_KEY`) to draft a profile from an ΑΦΜ in about a minute.
+* **No profile loaded** = fully generic extraction. This is deliberately safer than a wrong tenant's hard-coded defaults.
 
 ---
 
@@ -532,25 +597,27 @@ Each deployment serves **one receiving client** (e.g. client Name). The profile 
 | Route | Page | Highlights |
 |---|---|---|
 | `/` | Home | Landing page |
+| *(no session)* | Starting screen | Split layout with the IMU / ICCS affiliation. Without OAuth it signs in automatically; if the database isn't reachable it offers a retry instead of a 404 |
 | `/dashboard` | Dashboard | Automation rate, analytics, pending approvals, KB stats |
 | `/invoices/upload` | Upload | Drag-and-drop multi-file, live queue status per file |
 | `/queue` | Processing Queue | Live progress, engine used, retry / cancel |
-| `/invoices` | Invoice List | Filters, bulk process / approve / delete, export |
-| `/invoices/:id` | Invoice Detail | Side-by-side PDF, extraction-method badge, line items, push to ERP / OptimusDB, debug panel |
+| `/invoices` | Invoice List | Filters, bulk select → process / approve / delete, export |
+| `/invoices/:id` | Invoice Detail | Side-by-side PDF, extraction-method badge, line items, match / search / confirm, push to ERP / OptimusDB, debug panel |
 | `/approvals` | Approvals | Pending queue, decide, history, duplicate auto-reject |
-| `/extractions` | Extractions | Archived JSON by date and client |
-| `/knowledge-base` · `/rules` | Knowledge Base · Rule Learning | Mappings, rules, suppliers, CSV import, stats |
-| `/erp-model` | ERP Data Model | Product catalogue, import, auto-map, unmapped |
-| `/configuration` | Configuration | ERP connector, engine + VLM status grid, ML thresholds, **OptimusDB** |
+| `/extractions` | Extractions | Browse / view / delete archived JSON by date and client |
+| `/knowledge-base` | Knowledge Base | Mappings, rules, suppliers, CSV import |
+| `/rules` | Rule Learning | Learned rules, edit / delete, stats |
+| `/erp-model` | ERP Data Model | Product catalogue, categories, import, auto-map, unmapped |
+| `/configuration` | Configuration | ERP connector, **guided engine picker + advanced comparison table**, VLM status grid + preload, native text, ML thresholds, OptimusDB |
 | `/settings/client-profile` | Client Profile | Tenant profile editor + ΓΕΜΗ lookup |
 
-Global: ⌘/Ctrl-K command palette, keyboard shortcuts (`?`), light/dark theme, Electron desktop wrapper.
+Global features: ⌘/Ctrl-K command palette, keyboard shortcuts (`?` for help), light/dark theme, and the Electron desktop wrapper.
 
 ---
 
 ## 13. API reference (tRPC)
 
-All endpoints are tRPC procedures under `/api/trpc`. Apart from `system` and `auth`, every procedure is `protectedProcedure`.
+All endpoints are tRPC procedures under `/api/trpc`. Types flow end-to-end, so TypeScript autocomplete is the source of truth. Apart from `system` and `auth`, every procedure is `protectedProcedure`.
 
 <details>
 <summary><b>15 routers · ~100 procedures</b> (click to expand)</summary>
@@ -565,23 +632,22 @@ All endpoints are tRPC procedures under `/api/trpc`. Apart from `system` and `au
 | `rules` | `list`, `bySupplier`, `statistics` |
 | `knowledgeBase` | `mappings`, `updateMapping`, `deleteMapping`, `rules`, `deleteRule`, `updateRule`, `suppliers`, `stats`, `importMappings` |
 | `erpModel` | `products`, `categories`, `stats`, `mappingCounts`, `unmapped`, `upsertProduct`, `deleteProduct`, `importProducts`, `autoMap`, `allMappings`, `addMapping`, `updateMapping`, `deleteMapping`, `exportProducts`, `suppliers` |
-| `softone` (ERP connector) | `testConnection`, `getProducts`, `findProduct`, `getSuppliers`, `findSupplier`, `createInvoice` |
+| `softone` | `testConnection`, `getProducts`, `findProduct`, `getSuppliers`, `findSupplier`, `createInvoice` |
 | `approvals` | `pending`, `byInvoice`, `submit`, `decide`, `history`, `exportApproved`, `pendingCount`, `autoRejectDuplicate` |
 | `notifications` | `list`, `unreadCount`, `markRead`, `markAllRead` |
 | `configuration` | `get`, `getSettings`, `saveSettings`, `save`, `testConnection` |
-| `optimusDb` | `testConnection`, `pushInvoice`, `pushAll` (L1, see §18 #14) |
+| `optimusDb` | `testConnection`, `pushInvoice`, `pushAll` |
 | `clientProfile` | `get`, `upsert`, `lookupByVat` |
 | `vlm` | `status`, `preload` |
 
 </details>
 
-**VLM service HTTP (`vlm-service :8100`)**: `GET /health`, `POST /extract-pdf`, `POST /ocr`, `POST /ocr/pipeline`, `POST /chat/vision`, `POST /convert/pdf[/upload]`, `GET /models`, `POST /preload/{engine}`.
-
-**OptimusDB HTTP (`:8089`)**: `POST /swarmkb/command` with `{"method":{"cmd":"sqldml"},"criteria":[…]}` (SQL, used by L2) or `crudput` / `crudget` / `crudupdate` / `cruddelete` with `"dstype"` (replicated documents, for L3); `GET /swarmkb/peers`. Full surface: [OptimusDB INTERFACE.md](https://github.com/georgeGeorgakakos/optimusdb/blob/main/docs/INTERFACE.md).
+**VLM service HTTP (`vlm-service :8100`)**: `GET /health`, `POST /extract-pdf` (multipart: `file`, `engine`, `extract_invoice`, `use_native_text`), `POST /ocr`, `POST /ocr/pipeline`, `POST /chat/vision`, `POST /convert/pdf[/upload]`, `GET /models`, `POST /preload/{engine}`.
+**Sidecars** expose `GET /health` and `POST /extract-pdf`. The llama-server sidecars expose the OpenAI-compatible `/v1/chat/completions`.
 
 ### Data model
 
-Tables (Drizzle, `drizzle/schema.ts`): `users`, `invoices` (also the queue), `invoiceLineItems`, `suppliers`, `products`, `productMappings`, `transformationRules`, `configuration` (`settingsJson`), `notifications`, `approvals`. On OptimusDB they become `oi_*` tables. Full column reference: [Technical doc §6](docs/OptimusInvoice_TechnicalDoc.md#6-database-schema).
+Tables (Drizzle, `drizzle/schema.ts`; created in OptimusDB as `oi_<table>`): `users`, `invoices` (now also the queue: `status`, `engine`, `progress`, `retryCount`, `queuedAt`…), `invoiceLineItems`, `suppliers`, `products`, `productMappings`, `transformationRules`, `configuration` (`settingsJson`), `notifications`, `approvals`. The full column reference is in [Technical doc §8](docs/OptimusInvoice_TechnicalDoc.md#6-database-schema). On OptimusDB the app creates and extends the tables itself on startup (`server/optimusdb/schemaBootstrap.ts`); `Dockerfile.app` runs `pnpm db:push` only for the legacy MySQL backend.
 
 ---
 
@@ -590,31 +656,46 @@ Tables (Drizzle, `drizzle/schema.ts`): `users`, `invoices` (also the queue), `in
 ```text
 optimusInvoice/
 ├── client/src/
-│   ├── pages/                 13 routed pages (see §12)
-│   ├── components/            DashboardLayout, CommandPalette, ProcessingTimeline, ui/ (shadcn)
+│   ├── pages/                 13 routed pages (see §12) + ComponentShowcase
+│   ├── components/            DashboardLayout (+ starting screen), EngineSelector, CommandPalette, ProcessingTimeline, ui/ (shadcn)
 │   └── lib/                   trpc, csvExport, exportInvoices
 ├── server/
-│   ├── _core/                 Express bootstrap, tRPC, OAuth, env
-│   ├── routers.ts             appRouter + clientProfileRouter + vlmRouter
-│   ├── invoiceProcessor.ts    shared extraction pipeline (called by the worker)
-│   ├── queueWorker.ts         persistent background queue
-│   ├── python-integration.ts  Node ↔ vlm-service bridge
-│   ├── invoiceDb.ts · db.ts   Drizzle queries · connection (MySQL today)
-│   ├── optimusDbClient.ts     OptimusDB L1 catalogue push
-│   ├── optimusdb/             L2 adapter: translator, sqldml client, schema bootstrap, mock  (patch)
-│   ├── softoneClient.ts       ERP client
-│   └── python/                SOURCE OF TRUTH for every service's Python
-├── scripts/                   migrate-mysql-to-optimusdb.ts  (patch)
-├── vlm-service/  gemma-vl-service/  mineru-service/  paddle-ocr-service/
-├── docker-compose.yml · docker-compose.prod.yml · docker-compose.GPU.yml
-├── data/client_profiles/      client.json
-├── docs/                      specialised docs, figures/, demo/decentralized-retail.html
-├── electron/                  desktop wrapper
+│   ├── _core/                 Express bootstrap, tRPC, OAuth, env, LLM / voice / map helpers
+│   ├── routers.ts             appRouter (13 inline routers) + clientProfileRouter + vlmRouter
+│   ├── invoiceProcessor.ts    ★ shared extraction pipeline (called by the worker)
+│   ├── queueWorker.ts         ★ persistent background queue
+│   ├── python-integration.ts  Node ↔ vlm-service bridge, doc-type detection
+│   ├── extractionExporter.ts  ★ atomic JSON archive
+│   ├── clientProfileRouter.ts ★ profile get/upsert/ΓΕΜΗ lookup
+│   ├── businessPortalClient.ts★ ΓΕΜΗ Open Data client
+│   ├── vlmRouter.ts           engine status grid + preload
+│   ├── invoiceDb.ts · db.ts   Drizzle queries (db.ts connects to OptimusDB)
+│   ├── optimusdb/             ★ OptimusDB backend: translator, sqldml client, schema bootstrap, tests
+│   ├── softoneClient.ts       SoftOne ERP client
+│   ├── optimusDbClient.ts     OptimusDB catalogue push
+│   └── python/                ★ SOURCE OF TRUTH for every service's Python
+│       ├── vlm_service.py              → copied to vlm-service/app.py
+│       ├── semantic_extractor.py · vlm_invoice_parser.py · vision_validator.py · vision_postprocess.py
+│       ├── client_profile.py · mydata_fields.py · dispatch_fields.py
+│       ├── qwen_vl_* · gemma_vl_* · qwen3vl_engine.py · qwen35_engine.py
+│       ├── mineru_* · paddle_ocr_* · paddle_kie.py · paddle_ppchatocr.py
+│       ├── ensemble_extractor.py · geometric_columns.py · arithmetic_validator.py · supplier_layout_profiles.py
+│       ├── invoice_extractor_advanced.py · document_classifier.py · credit_note/cmr/dispatch_extractor.py
+│       └── ml_product_matcher_v2.py · rule_learning_engine.py · softone_api_client.py
+├── vlm-service/  gemma-vl-service/  mineru-service/  paddle-ocr-service/   build contexts (Dockerfile + staged .py)
+├── Dockerfile.app · Dockerfile.qwen_vl · Dockerfile.gemma_vl · Dockerfile.mineru · Dockerfile.vlm (CUDA)
+├── docker-compose.yml · docker-compose.prod.yml · docker-compose.GPU.yml   (+ dated snapshots)
+├── client/public/logos/       imu / iccs (+ white) / optimus-icon PNGs for the starting screen
+├── data/client_profiles/      metro.json (bind-mounted)
+├── optimusdb-models/          TinyLlama GGUF for the OptimusDB container (downloaded, git-ignored)
+├── docs/                      specialised docs + figures/
+├── scripts/                   migrate-mysql-to-optimusdb.ts
+├── electron/                  main.js, preload.js
 ├── vLMBenchmark/              VLM benchmark kit
 └── *.ps1                      deploy, download, config-dump, packaging scripts
 ```
 
-> **Sync rule.** Edit Python only in `server/python/`. The deploy scripts copy it (SHA-verified) into each service folder before `docker build`.
+> **Sync rule.** Edit Python only in `server/python/`. The deploy scripts copy it (SHA-verified) into each service folder before `docker build`. `qwen-vl-service/` is generated at deploy time and git-ignored.
 
 ---
 
@@ -623,32 +704,30 @@ optimusInvoice/
 ```mermaid
 flowchart LR
     subgraph prep["One-time, needs internet"]
-        D1["Download-VlmWheels.ps1"]
-        D2["Download-Qwen3VL.ps1 · Qwen35"]
-        D4["Download-MineruWheels.ps1"]
-        D5["Download-PaddleModels.ps1"]
+        D1[Download-VlmWheels.ps1<br/>wheels + Qwen2.5-VL + Gemma]
+        D2[Download-Qwen3VL.ps1]
+        D3[Download-Qwen35.ps1]
+        D4[Download-MineruWheels.ps1]
+        D5[Download-PaddleModels.ps1]
     end
-    prep --> MC[("./model_cache<br/>+ service wheels")]
-    MC --> L["deployDockerFull.ps1<br/>Windows · Docker Desktop · CPU"]
-    MC --> DEV["deploySolutionLocal.ps1<br/>app on host · pnpm dev"]
-    L -->|"docker save"| OCI["OCI VM<br/>docker-compose.prod.yml"]
-    L -->|"docker save"| GPU["OCI GPU VM<br/>docker-compose.GPU.yml"]
-    L -.->|"DB_BACKEND=optimusdb"| ODB[("OptimusDB node or K3s cluster")]
+    prep --> MC[(./model_cache<br/>+ service wheels/)]
+    MC --> L[deployDockerFull.ps1<br/>Windows · Docker Desktop · CPU]
+    MC --> DEV[deploySolutionLocal.ps1<br/>app on host · pnpm dev · legacy MySQL]
+    L -->|docker save| OCI[OCI VM<br/>docker-compose.prod.yml]
+    L -->|docker save| GPU[OCI GPU VM<br/>docker-compose.GPU.yml]
     style L fill:#E8472A,color:#fff
-    style ODB fill:#0b7a75,color:#fff
 ```
 
 ### Prerequisites
 
 | | Version | Notes |
 |---|---|---|
-| Docker Desktop / Engine | recent | `docker network create optimus_ai_net` once |
+| Docker Desktop / Engine | recent | Create the network once: `docker network create optimus_ai_net` |
 | Node.js + pnpm | 22 · 10.x | Only for host-side development |
-| Python | 3.11 | For the download scripts |
-| Disk | ~40 GB | Weights, wheels, images |
-| RAM | 64 GB recommended | If all sidecars run |
-| `HF_TOKEN` | – | Gemma 3 is gated |
-| OptimusDB | `ghcr.io/georgegeorgakakos/optimusdb:latest` | Only with `DB_BACKEND=optimusdb` |
+| Python | 3.11 | For the download scripts (`huggingface_hub`) |
+| Disk | ~41 GB | Weights for all vision models + wheels + images + the 640 MB TinyLlama for OptimusDB |
+| RAM | 64 GB recommended | Container caps total well above 32 GB if all sidecars run |
+| `HF_TOKEN` | – | Gemma 3 is gated, so accept its license on Hugging Face first |
 
 ### Full stack (recommended)
 
@@ -661,29 +740,34 @@ flowchart LR
 docker compose build paddle-ocr ; .\Download-PaddleModels.ps1
 
 # 2. configure
-copy .env.example .env      # JWT_SECRET, HF_TOKEN, BUSINESS_PORTAL_API_KEY, DB_BACKEND
+copy .env.example .env      # DB_BACKEND=optimusdb already set; add JWT_SECRET, HF_TOKEN, BUSINESS_PORTAL_API_KEY
 
-# 3. deploy (stages server/python, builds, smoke-tests)
+# 3. deploy (downloads TinyLlama for OptimusDB, stages server/python → service folders, builds, smoke-tests)
 .\deployDockerFull.ps1
 
-# 4. open http://localhost:3000 → Configuration → pick engine → upload
+# 4. open http://localhost:3000 → Configuration → guided engine picker → upload
 ```
 
-First cold start: `vlm` ≈ 8 min, vision sidecars 4–11 min. The worker defers invoices until `vlm` is healthy.
+First cold start: `optimusdb` ≈ 1–2 min (TinyLlama on 8080, then the API on 8089), `vlm` ≈ 8 min (Surya + semantic model load; healthcheck `start_period` is 900 s), vision sidecars 4–11 min. The worker defers invoices until `vlm` reports healthy.
 
 ### Development (app on host)
 
 ```powershell
-.\deploySolutionLocal.ps1   # MySQL + VLM in Docker, migrations, then:
-pnpm dev                    # http://localhost:3000
+docker compose up -d optimusdb vlm                 # OptimusDB + extraction service in Docker
+$env:DB_BACKEND="optimusdb"; $env:OPTIMUSDB_URL="http://localhost:8089"
+pnpm dev                    # http://localhost:3000  (VLM_SERVICE_URL=http://localhost:8300)
 pnpm check                  # TypeScript
 pnpm test                   # vitest
-pnpm test:optimusdb         # same suite on the mock OptimusDB (L2 patch)
+pnpm test:optimusdb         # server tests on a mock OptimusDB backend
 ```
 
-### OCI / GPU · Desktop
+### OCI / GPU
 
-`docker save` the images, `docker load` them on the VM, copy `.env`, `model_cache/` and `data/client_profiles/`, then `docker compose -f docker-compose.prod.yml up -d` (or `docker-compose.GPU.yml`). Only port **3000** is published. Desktop: `pnpm electron:build:win` (or `:mac`, `:linux`).
+Build locally, then `docker save` the images (`optimus-app`, `vlm-service`, `gemma-vl-service`, `mineru-service`, and `ghcr.io/georgegeorgakakos/optimusdb`) and `docker load` them on the VM. Copy `.env`, `model_cache/`, `optimusdb-models/` and `data/client_profiles/` across, then run `docker compose -f docker-compose.prod.yml up -d` (or `docker-compose.GPU.yml` on an NVIDIA host with nvidia-container-toolkit). Only port **3000** is published.
+
+### Desktop app
+
+`pnpm electron:build:win` (or `:mac`, `:linux`) writes to `dist-electron/`. See [BUILD_OUTPUT.md](docs/BUILD_OUTPUT.md).
 
 ---
 
@@ -694,18 +778,25 @@ pnpm test:optimusdb         # same suite on the mock OptimusDB (L2 patch)
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `DATABASE_URL` | – | `mysql://…@mysql:3306/invoice_automation` (MySQL backend) |
-| `DB_BACKEND` | `mysql` | `mysql` or `optimusdb` (L2 patch) |
-| `OPTIMUSDB_URL` | `http://optimusdb:8089` | OptimusDB node for the L2 backend |
+| `DB_BACKEND` | `optimusdb` | `optimusdb` (`mysql` is legacy, for migration only) |
+| `COMPOSE_PROFILES` | `optimusdb` | DB container compose starts (`optimusdb`, or empty for an external node). Managed by `deployDockerFull.ps1` |
+| `OPTIMUSDB_URL` / `_CONTEXT` | `http://optimusdb:8089` / `swarmkb` | OptimusDB endpoint. Leave `OPTIMUSDB_URL` unset for the compose container; never `localhost` inside Docker |
+| `OPTIMUSDB_TOKEN` · `_TIMEOUT_MS` · `_LOG_SQL` | – · `30000` · `0` | Bearer token, per-request timeout, log every translated statement |
+| `OPTIMUSDB_TABLE_PREFIX` | `oi_` | Table prefix inside OptimusDB (one app instance per prefix) |
 | `JWT_SECRET` | – | 64-byte hex session secret |
 | `VLM_SERVICE_URL` | `http://localhost:8100` (compose: `http://vlm:8100`) | Extraction dispatcher |
-| `VLM_ENGINE` | `auto` | Default engine (the user's DB setting wins) |
+| `VLM_ENGINE` | `auto` | Default engine (the user's saved Configuration wins) |
 | `VLM_TIMEOUT` | `600000` | ms per `/extract-pdf` call |
-| `WORKER_CONCURRENCY` · `WORKER_IDLE_MS` · `WORKER_MAX_RETRIES` | `1` · `2000` · `3` | Queue worker |
-| `WORKER_RETRY_BACKOFF_MS` · `WORKER_VLM_WARMUP_BACKOFF_MS` | `5000` · `30000` | Backoffs |
+| `VLM_READY_TIMEOUT_MS` / `VLM_READY_POLL_MS` | `8000` / `4000` | Readiness pre-check budget |
+| `WORKER_CONCURRENCY` | `1` | Parallel claim loops (raise only with a GPU) |
+| `WORKER_IDLE_MS` | `2000` | Poll interval when the queue is empty |
+| `WORKER_MAX_RETRIES` | `3` | Then → `failed` |
+| `WORKER_RETRY_BACKOFF_MS` | `5000` | Between retries |
+| `WORKER_VLM_WARMUP_BACKOFF_MS` | `30000` | Deferral while models load |
 | `EXTRACTIONS_DIR` | `./extractions` | JSON archive root |
 | `OPTIMUS_CLIENT_PROFILE[_PATH]` | `data/client_profiles/active.json` | Active tenant profile |
 | `BUSINESS_PORTAL_API_KEY` / `_URL` | – | ΓΕΜΗ Open Data |
+| `OAUTH_SERVER_URL`, `VITE_OAUTH_PORTAL_URL`, `VITE_APP_ID`, `OWNER_OPEN_ID` | – | Auth. All empty = single-user mode: everyone is signed in as the built-in admin. `VITE_*` are fixed at build time |
 
 </details>
 
@@ -714,11 +805,13 @@ pnpm test:optimusdb         # same suite on the mock OptimusDB (L2 patch)
 
 | Variable | Compose value | Purpose |
 |---|---|---|
-| `SEMANTIC_ENABLED` / `SEMANTIC_MODEL` | `1` / `qwen2.5:3b` | Semantic LLM |
-| `SEMANTIC_TIMEOUT` · `SEMANTIC_MAX_TOKENS` · `SEMANTIC_LOAD_WAIT` | `120` · `1024` · `180` | Inference limits / first-boot wait |
-| `LLAMA_N_CTX` · `LLAMA_N_THREADS` · `LLAMA_N_BATCH` | `4096` · `10` · `512` | ≥ 4096 avoids truncated JSON |
+| `SEMANTIC_ENABLED` / `SEMANTIC_MODEL` | `1` / `qwen2.5:3b` | Also: `qwen2.5:7b`, `phi3.5:mini`, `llama3.2:3b`, `mistral:7b` |
+| `SEMANTIC_TIMEOUT` · `SEMANTIC_MAX_TOKENS` · `SEMANTIC_LOAD_WAIT` | `120` · `2048` · `180` | Inference limits / first-boot wait. The output cap is further limited to the room left in the context |
+| `SEMANTIC_TEXT_CAP` · `SEMANTIC_MIN_OUTPUT` | `8000` · `768` | Max invoice chars sent; room always kept for the answer (text is trimmed head+tail to keep it) |
+| `LLAMA_N_CTX` · `LLAMA_N_THREADS` · `LLAMA_N_THREADS_BATCH` · `LLAMA_N_BATCH` | `8192` · `10` · `10` · `512` | The prompt alone is ≈2.9k tokens, so 4096 is too small |
 | `SURYA_LANGS` · `MAX_PAGES` | `el,en` · `10` | OCR languages, page cap |
-| `VLM_ESCALATION` | `0` | Qwen-VL rescue of low-confidence extractions |
+| `VLM_ESCALATION` | `0` | Qwen-VL rescue of low-confidence text extractions |
+| `QWEN_VL_` · `GEMMA_VL_` · `QWEN3VL_` · `QWEN35_` · `MINERU_` · `PADDLE_OCR_SERVICE_URL` | compose hostnames | Sidecar targets |
 | `QWEN3VL_DPI` / `QWEN35_DPI` | `85` / `110` | Page raster resolution for vision |
 
 </details>
@@ -728,16 +821,18 @@ pnpm test:optimusdb         # same suite on the mock OptimusDB (L2 patch)
 
 | Service | Key settings |
 |---|---|
-| qwen-vl | `QWEN_VL_MAX_PIXELS=470400`, `QWEN_VL_DPI=96`, `QWEN_VL_DTYPE=fp32` |
-| gemma-vl | `GEMMA_VL_MODEL_PATH` / `GEMMA_VL_MMPROJ_PATH`, `LLAMA_N_BATCH=1024`, `GEMMA_VL_DPI=100` |
-| qwen3vl | `--ctx-size 4096 --threads 10 --parallel 1 --no-mmap --temp 0.2 -n 2048` |
-| qwen35 | `--threads 12 --temp 0.1 --reasoning off --no-mmap` |
+| qwen-vl | `QWEN_VL_MAX_PIXELS=470400`, `QWEN_VL_DPI=96`, `QWEN_VL_DTYPE=fp32`, `QWEN_VL_LOCAL_MAX_TOKENS=448` |
+| gemma-vl | explicit `GEMMA_VL_MODEL_PATH` / `GEMMA_VL_MMPROJ_PATH` snapshot paths, `LLAMA_N_CTX=8192`, `LLAMA_N_BATCH=1024`, `GEMMA_MAX_NEW_TOKENS=1536`, `GEMMA_JSON_GRAMMAR=0`, `GEMMA_TEXT_GROUNDING=1` (`GEMMA_GROUNDING_MAX_CHARS=6000`), `GEMMA_VL_DPI=100`, `HF_TOKEN` |
+| qwen3vl | `--ctx-size 4096 --threads 10 --parallel 1 --no-mmap --temp 0.2 -n 2048` (b6907 has the multimodal KV-cache fix) |
+| qwen35 | `--threads 12 --temp 0.1 --reasoning off --no-mmap` on b9828 |
+| app | Volumes `uploads:/app/uploads` (PDFs) and `extractions:/app/extractions` (JSON exports) |
+| optimusdb | `OPTIMUSDB_IMAGE` (default `ghcr.io/georgegeorgakakos/optimusdb:latest`); volumes `optimusdb-data`, `optimusdb-ipfs`; TinyLlama bind mount (§6.2) |
 | mineru | `MINERU_BACKEND=pipeline`, `MINERU_DEVICE_MODE=cpu`, `MINERU_LANG=el` |
-| paddle-ocr | `PADDLE_LANG=el`, `PADDLE_USE_TABLE=1`, `PADDLE_DPI=150`, `PADDLE_KIE_BACKEND=none\|llama_server\|ppchatocr` |
+| paddle-ocr | `PADDLE_LANG=el`, `PADDLE_USE_TABLE=1`, `PADDLE_DPI=150`, `PADDLE_KIE_BACKEND=none\|llama_server\|ppchatocr`, `KIE_LLM_URL=http://qwen35:8800` |
 
 </details>
 
-ERP credentials, the engine choice, matching thresholds and the L1 OptimusDB push settings (`optimusDbEnabled`, `optimusDbApiUrl`, `optimusDbAuthToken`, `optimusDbCatalog`, `optimusDbNodeId`) are stored in the database through **Configuration**, not in `.env`.
+ERP credentials, the engine choice, native-text, matching thresholds and OptimusDB settings are stored in the database through the **Configuration** page, not in `.env`.
 
 ---
 
@@ -746,86 +841,97 @@ ERP credentials, the engine choice, matching thresholds and the L1 OptimusDB pus
 | Service | Health |
 |---|---|
 | app | `http://localhost:3000` |
-| vlm-service | `http://localhost:8300/health` |
-| qwen-vl · gemma-vl · qwen3vl · qwen35 | `:8400` · `:8500` · `:8600` · `:8800` `/health` |
-| mineru · paddle-ocr | `:8700` · `:8900` `/health` |
-| optimusdb | `curl http://localhost:8089/swarmkb/peers` |
+| optimusdb | `docker inspect --format "{{.State.Health.Status}}" optimusdb` · `docker exec optimusdb sh -c "ss -tlnp"` (expect 4001, 8080, 8089) |
+| vlm-service | `http://localhost:8300/health` (shows Surya `loaded`/`loading` and advertised engines) |
+| qwen-vl · gemma-vl | `:8400/health` · `:8500/health` |
+| qwen3vl · qwen35 | `:8600/health` · `:8800/health` |
+| mineru · paddle-ocr | `:8700/health` · `:8900/health` |
 
 ```powershell
 .\Show-OptimusConfig.ps1                  # .env (masked) + DB settings + health
-docker compose logs -f vlm               # dispatcher, engine choice, timings
-docker compose logs -f optimusdb         # sqldml statements, peer activity
+docker compose logs -f vlm               # dispatcher, engine choice, timings ([Semantic] … prompt=… output=… tok)
+docker exec optimusdb sh -c "tail -n 40 /root/logs/optimusdb.log"   # OptimusDB start-up progress
+docker compose exec vlm pip show surya-ocr transformers llama-cpp-python
 ```
+
+**Troubleshooting**
 
 | Symptom | Likely cause → fix |
 |---|---|
-| Invoices sit in `queued` after a reboot | Models are reloading (~8 min); the worker defers without counting retries |
-| Wrong line items | The regex fallback ran because the semantic model wasn't loaded. Raise `SEMANTIC_LOAD_WAIT` |
-| Old behaviour after editing Python | Edit `server/python/`, redeploy, and clear the `vlm-cache` volume if needed |
-| Truncated JSON | Raise `LLAMA_N_CTX` (≥ 4096) or the engine's `*_MAX_TOKENS` |
-| "Push to OptimusDB" fails | Expected on `main`: L1 calls endpoints OptimusDB doesn't have (§18 #14) |
-| `DB_BACKEND` does nothing | The L2 patch isn't applied yet (§2.2) |
+| Starting screen with "could not load your account" | The app can't reach OptimusDB. `docker logs optimus-app` shows `OptimusDB unreachable … ECONNREFUSED`. Check the node (next rows) |
+| `optimusdb` unhealthy, nothing on 8089, log stops after `Knowledge Management store for Data (KBdata)` | IPFS blocks and OrbitDB stores are out of sync (old install without `optimusdb-ipfs`). Reset `optimusdb-data` once (§6.2) |
+| `tinyllama` keeps restarting / `invalid magic characters` | The TinyLlama GGUF isn't mounted. Re-run `deployDockerFull.ps1` or download it into `optimusdb-models/` |
+| `semantic extraction method=regex_fallback` with `Requested tokens … exceed context window` | `LLAMA_N_CTX` below 8192, or an old `semantic_extractor.py`. Redeploy |
+| Invoices sit in `queued` after a reboot | Models are reloading. This is expected for ~8 min, and the worker defers without counting retries |
+| Wrong line items / €-amounts from the P.O. box | The regex fallback ran because the semantic model wasn't loaded. Check `[Semantic]` logs and raise `SEMANTIC_LOAD_WAIT` |
+| Old behaviour after editing Python | Edit `server/python/`, redeploy (the scripts re-stage with SHA checks), and clear the `vlm-cache` volume if needed |
+| Truncated JSON | Raise the engine's `*_MAX_TOKENS` (the semantic model logs `Output hit max_tokens`) |
+| Engine choice "does nothing" | The DB setting overrides `VLM_ENGINE`. Check Configuration, or `Show-OptimusConfig.ps1` |
 
 ---
 
 ## 18. Known issues & tech debt
 
-🔴 = wrong behaviour, 🟡 = gap, ⚪ = housekeeping.
+Found while reviewing the 2026-10-24 snapshot; updated 2026-12-07. 🔴 = wrong behaviour, 🟡 = gap, ⚪ = housekeeping.
 
 | # | Issue | Impact | Fix |
 |---|---|---|---|
-| 🔴 1 | `vlm-service/Dockerfile` does not `COPY vision_postprocess.py` | Qwen3-VL and Qwen3.5 results skip number/VAT/currency post-processing | Add `COPY vision_postprocess.py .` and stage it in both deploy scripts |
-| 🔴 2 | In `docker-compose.yml`, `mem_limit` sits inside `environment:` for several services | No memory cap is applied | Move to service level |
-| 🔴 3 | The lean ZIP includes `.env` with live `HF_TOKEN` / `JWT_SECRET` | Secret leak if shared | Rotate, and exclude `.env` from the lean ZIP |
-| 🟡 4 | `paddle_ocr` missing from `ALL_ENGINES` in `vlmRouter.ts` | No status tile / preload for Paddle | Add it |
-| 🟡 5 | Paddle Path A ends with `extraction_method = "unknown"` | Wrong UI badge | Map to `markdown` |
-| 🟡 6 | `paddle-ocr` not in prod / GPU compose | Falls back to Surya on OCI | Add the service |
-| 🟡 7 | `vision_validator` issues / `needs_review` never reach the UI | Vision warnings invisible | Surface in `invoiceProcessor` and InvoiceDetail |
-| 🟡 8 | `gemma_vl_local` last documented as returning 0 chars | Unclear if usable | Re-test |
-| ⚪ 9 | Dead code: `vlmOrchestrator.ts`, `ocr.ts`, `pythonBridge.ts`, `vlm_extractor.py` | Confusion | Delete or archive |
-| ⚪ 10 | `ComponentShowcase.tsx` calls a missing `trpc.ai.chat` | `pnpm check` noise | Remove |
-| ⚪ 11 | Stray `--json` file at the repo root | Clutter | Delete |
-| ⚪ 12 | Doc drift (compose header, Q4 vs Q5 comments, pre-queue docs) | Misleading docs | Update when touching each file |
-| ⚪ 13 | `drizzle/` excluded from the lean ZIP | Schema not reviewable | Include it |
-| 🔴 14 | **L1 OptimusDB push** calls `/catalog/entries` and `/health`; OptimusDB has neither route (its data interface is `POST /swarmkb/command`, plus `/swarmkb/peers` and the `/api/v1/…` endpoints) | Every push fails quietly; "Test Connection" always fails | Rewrite on `crudput` (documents) as part of L3, or remove once L2 is the main database |
-| 🟡 15 | L2 backend not merged; never run against a real OptimusDB node | `DB_BACKEND` has no effect on `main` | Apply `optimusdb-backend.patch`, run `pnpm test:optimusdb`, then test on a live node |
+| 🔴 1 | `vlm-service/Dockerfile` does **not** `COPY vision_postprocess.py`, but `qwen3vl_engine.py` and `qwen35_engine.py` import it inside a `try` | Qwen3-VL and Qwen3.5 results **skip** number/VAT/currency post-processing silently (log: `postprocess skipped: No module named 'vision_postprocess'`) | Add `COPY vision_postprocess.py .` and stage it into `vlm-service/` in both deploy scripts |
+| 🔴 2 | In `docker-compose.yml`, `mem_limit` sits **inside `environment:`** for vlm, qwen-vl, gemma-vl, mineru and paddle-ocr | Becomes an env var, so **no memory cap** is applied | **Fixed for `vlm`** (Dec 2026). Still to move: qwen-vl, gemma-vl, mineru, paddle-ocr (check RAM first: the caps have never been enforced) |
+| 🔴 3 | The lean ZIP includes `.env` with a live `HF_TOKEN` and `JWT_SECRET` | Secret leak if the ZIP is shared | Rotate the HF token, and exclude `.env` in `compress-optimusInvoice-lean.ps1` |
+| 🟡 4 | `paddle_ocr` is missing from `ALL_ENGINES` in `vlmRouter.ts` | No status tile or preload button for Paddle | Add `paddle_ocr: { type: "local" }` |
+| 🟡 5 | Paddle Path A ends with `extraction_method = "unknown"` | Wrong UI badge | Add `"markdown" if used_engine in ("mineru","paddle_ocr")` |
+| 🟡 6 | `paddle-ocr` is not in `docker-compose.prod.yml` / `.GPU.yml` | Selecting it on OCI silently falls back to Surya | Add the service + image to the `docker save` list |
+| 🟡 7 | `vision_validator`'s `_validation.issues` / `needs_review` are never read by Node or the UI | Vision warnings are invisible to reviewers | Surface them in `invoiceProcessor` (force `review_needed`) and in the InvoiceDetail debug panel |
+| ✅ 8 | `gemma_vl_local` returned nothing | Output cap 512 cut the JSON and the repair produced invalid JSON | **Fixed** (Dec 2026): cap 1536, field-level truncation repair. Update MODEL_VERSIONS |
+| ⚪ 9 | Dead code: `server/vlmOrchestrator.ts`, `server/ocr.ts`, `server/pythonBridge.ts`, `server/python/vlm_extractor.py`. Stale `vlm-service/qwen_vl_engine.py` (544 vs 623 lines in `server/python/`) | Confusion during maintenance | Delete or archive |
+| ⚪ 10 | `ComponentShowcase.tsx` calls `trpc.ai.chat`, which doesn't exist | `pnpm check` noise (the page isn't routed) | Remove the page or the call |
+| ⚪ 11 | Stray `--json` file (an `.xlsx`) at the repo root, from a mistyped CLI flag | Clutter | Delete |
+| ⚪ 12 | Doc drift: the compose header lists 7 services (there are 9). The UI comments say Qwen3-VL **Q5**_K_M but compose loads **Q4**_K_M. Several docs predate the queue and sidecars (see §5) | Misleading docs | Update when touching each file |
+| 🟡 14 | The *Push to OptimusDB* feature (`server/optimusDbClient.ts`) calls `/catalog/entries` and `/health`, which OptimusDB's HTTP API does not have | The push never succeeds; with OptimusDB as the database the invoices are already stored there | Remove the push, or rebuild it as cross-site replication of finished invoices on `crudput` (paper §7, L3 design) |
+| 🟡 15 | The OptimusDB image ships an empty TinyLlama GGUF and keeps its IPFS repo outside `/root/.cache/optimusdb` | Fresh installs crash-loop TinyLlama; recreating the container hangs the node | Worked around in compose (§6.2). Fix in the OptimusDB repo: put the repo under the data volume (or declare `VOLUME /root/swarmkbIpfs`) and bake in or drop the model |
+| ⚪ 16 | `deploySolutionLocal.ps1` still starts MySQL | Host-side dev doesn't use OptimusDB | Point it at the `optimusdb` service |
+| ⚪ 13 | `drizzle/` (schema + migrations) is excluded from the lean ZIP | Schema can't be reviewed from the snapshot | Include `drizzle/*.ts` in the lean package |
 
 ---
 
 ## 19. Roadmap
 
-**Data layer (OptimusDB)**
-- [ ] Merge the L2 backend (`feature/optimusdb-backend`) and validate on a real node and on the Swarmchestrate K3s cluster
-- [ ] Replace L1 with replicated invoice documents (`crudput` / `crudget`)
-- [ ] Content-addressed invoice ids + monotonic status merge (§3.5)
-- [ ] ERP posting only from the elected coordinator
-- [ ] Offline-first tablet capture app with an embedded edge node
-- [ ] Replicate mappings and learned rules across sites
-- [ ] Per-table opt-out of OptimusDB's automatic catalogue entries
+From [`BACKEND_FEATURE_SPECS.md`](BACKEND_FEATURE_SPECS.md) and the open items above:
 
-**Extraction & product**
-- [ ] RBAC roles, immutable audit log, duplicate / fraud detection, multi-currency (see [`BACKEND_FEATURE_SPECS.md`](BACKEND_FEATURE_SPECS.md))
-- [ ] Confidence-driven review queue; surface vision `needs_review` in the UI (#7)
-- [ ] Benchmark Qwen3.5-4B vs Qwen3-VL-8B vs Paddle-KIE on the ground-truth set and refresh MODEL_VERSIONS
-- [ ] Real connectors for SAP B1 / Dynamics
+- [ ] **RBAC roles**: `admin`, `approver`, `clerk`, `viewer` (the admin primitive already exists)
+- [ ] **Immutable audit log** table for every approval, edit and ERP post
+- [ ] **Duplicate / fraud detection** beyond approval auto-reject (supplier + number + amount fingerprint)
+- [ ] **Multi-currency / FX** fields on invoices and lines
+- [ ] **Confidence-driven review queue** using arithmetic and vision-validator scores
+- [ ] Surface vision `needs_review` and issues in the UI (#7)
+- [ ] **Multi-site (paper §7, L3):** replicate finished invoices (id = hash of supplier VAT + number + date, status only moves forward) and learned rules between OptimusDB nodes; only the elected coordinator posts to the ERP
+- [ ] Skip the LLM's line items on born-digital PDFs when the geometric extractor is confident (paper §8)
+- [ ] Status-aware starting screen: poll a health endpoint and enable Sign in when OptimusDB answers
+- [ ] Benchmark Qwen3.5-4B vs Qwen3-VL-8B vs Paddle-KIE on the ground-truth set (`vLMBenchmark/`) and refresh MODEL_VERSIONS
+- [ ] Real connectors for SAP B1 / Dynamics (the config UI already exists)
 - [ ] Email-inbox ingestion feeding the queue
 
 ---
 
 ## 20. Keeping this README current
 
+When something changes, update the matching section:
+
 | You changed… | Update |
 |---|---|
-| a service in `docker-compose*.yml` | §6.1, `optimusinvoice_architecture.drawio.svg`, the compose header |
-| an engine | §7, `vlmRouter.ts` `ALL_ENGINES`, [MODEL_VERSIONS](docs/MODEL_VERSIONS.md) |
-| the database layer / OptimusDB integration | §2 status table, §3.6, §18, `optimusdb_data_layer.drawio.svg`, `decentralized_retail_topology.drawio.svg`, `docs/DATABASE_BACKENDS.md` |
-| a tRPC procedure · a page · env vars | §13 · §12 · §16 |
+| a service in `docker-compose*.yml` | §6.1 container table, the architecture SVG, the compose header comment |
+| an engine (added / fixed / disabled) | §7 engine table, `vlmRouter.ts` `ALL_ENGINES`, Configuration options, [MODEL_VERSIONS](docs/MODEL_VERSIONS.md) |
+| a tRPC procedure | §13 API table |
+| a page / route | §12 UI table |
+| env vars | §16, `.env.example`, the `.env` template in `deployDockerFull.ps1` |
+| the OptimusDB service | §6.1, §6.2, §17 |
 | a doc in `docs/` | §5 status column |
 
-**Editing the architecture figures:** open a `docs/figures/*.drawio.svg` file in diagrams.net (File → Open from → Device) or in VS Code with the *Draw.io Integration* extension, edit, and save it under the same name; the file stays a valid SVG for GitHub. Each was first generated by a script in `docs/figures/src/` (`python fig_architecture.py ..` etc.); once you edit a file in draw.io, that file is the source and the script is only a starting point. Mermaid blocks render natively on GitHub. The demo in `docs/demo/` is one self-contained HTML file with no build step.
+The figures in `docs/figures/readme_*.svg` are hand-written SVG (no build step) and open in any editor. Mermaid blocks render natively on GitHub.
 
 ---
 
 <div align="center">
-<sub>OptimusInvoice · Optimus Research by George Georgakakos · MIT License · snapshot 2026-12-02</sub>
+<sub>OptimusInvoice · Optimus Research by George Georgakakos · IMU / ICCS, NTUA · MIT License · snapshot 2026-12-07</sub>
 </div>

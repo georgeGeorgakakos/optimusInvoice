@@ -94,5 +94,6 @@ ENV PORT=3000
 
 EXPOSE 3000
 
-# Run migrations then start the server
-CMD ["sh", "-c", "pnpm db:push && node dist/index.js"]
+# Start the server. MySQL schema is synced with drizzle-kit first; with
+# DB_BACKEND=optimusdb the app bootstraps its own tables in OptimusDB on startup.
+CMD ["sh", "-c", "if [ \"${DB_BACKEND:-mysql}\" = \"mysql\" ]; then pnpm db:push; fi && node dist/index.js"]

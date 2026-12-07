@@ -16,6 +16,15 @@
 #      paddle_ocr_engine.py  paddle_kie.py  paddle_ocr_service.py
 #      paddle_ppchatocr.py   (vision_postprocess.py is already there)
 #  The paddle-ocr-service\ folder keeps only its static Dockerfile + requirements.txt.
+#
+#  DATABASE BACKEND (DB_BACKEND in .env, or $env:DB_BACKEND to override):
+#    optimusdb  (default) → starts the optimusdb container (or uses OPTIMUSDB_URL if it points
+#                           elsewhere); the app creates its oi_* tables in OptimusDB on startup.
+#                           The TinyLlama GGUF the OptimusDB image needs is downloaded to
+#                           .\optimusdb-models\ on first run (the published image ships an
+#                           empty placeholder).
+#    mysql      (legacy)  → starts optimus-mysql, runs drizzle-kit push in the app, seeds engine
+#  COMPOSE_PROFILES in .env is kept in sync with the backend automatically.
 # =============================================================================
 
 $ErrorActionPreference = "Stop"
@@ -220,8 +229,8 @@ if (Test-Path $envFile) {
     $envContent = Get-Content $envFile -Raw
 
     if ($envContent -notmatch 'VLM_ENGINE') {
-        Add-Content -Path $envFile -Value "`n# VLM Engine`nVLM_ENGINE=surya"
-        Write-Ok "VLM_ENGINE=surya added"
+        Add-Content -Path $envFile -Value "`n# VLM Engine`nVLM_ENGINE=auto"
+        Write-Ok "VLM_ENGINE=auto added"
     } else {
         $cur = [regex]::Match($envContent, 'VLM_ENGINE\s*=\s*(\S+)').Groups[1].Value
         Write-Ok "VLM_ENGINE=$cur"
@@ -231,6 +240,11 @@ if (Test-Path $envFile) {
         Add-Content -Path $envFile -Value "`nBUSINESS_PORTAL_API_KEY="
         Write-Ok "BUSINESS_PORTAL_API_KEY placeholder added"
     }
+
+    if ($envContent -notmatch '(?m)^\s*DB_BACKEND\s*=') {
+        Add-Content -Path $envFile -Value "`n# Database backend: optimusdb (default) | mysql (legacy)`nDB_BACKEND=optimusdb"
+        Write-Ok "DB_BACKEND=optimusdb added"
+    }
 } else {
     Write-Step "Generating .env ..."
     if (Get-Command node -ErrorAction SilentlyContinue) {
@@ -239,18 +253,91 @@ if (Test-Path $envFile) {
         $jwtSecret = -join ((48..57) + (97..102) | Get-Random -Count 128 | ForEach-Object { [char]$_ })
     }
     $envText = @"
-DATABASE_URL="mysql://root:${MYSQL_ROOT_PASS}@optimus-mysql:3306/${MYSQL_DB}"
 JWT_SECRET="${jwtSecret}"
 NODE_ENV="production"
 PORT=3000
 VLM_SERVICE_URL="http://vlm-service:8100"
-VLM_ENGINE=surya
+VLM_ENGINE=auto
 BUSINESS_PORTAL_API_KEY=
 HF_TOKEN=
+# Database backend: optimusdb (default) | mysql (legacy)   (COMPOSE_PROFILES is managed by deployDockerFull.ps1)
+DB_BACKEND=optimusdb
+COMPOSE_PROFILES=optimusdb
+OPTIMUSDB_CONTEXT=swarmkb
+OPTIMUSDB_TABLE_PREFIX=oi_
 "@
     Set-Content -Path $envFile -Value $envText -Encoding UTF8
     Write-Ok ".env created with auto-generated JWT secret"
     Write-Warn "ERP credentials are set via the app's Configuration page"
+}
+
+# ── Database backend → which DB container to run ─────────────────────────────
+function Get-EnvValue($name) {
+    if (-not (Test-Path $envFile)) { return $null }
+    $m = [regex]::Match((Get-Content $envFile -Raw), "(?m)^\s*$name\s*=\s*`"?([^`"\r\n#]*)`"?")
+    if ($m.Success) { return $m.Groups[1].Value.Trim() } else { return $null }
+}
+function Set-EnvValue($name, $value) {
+    $content = if (Test-Path $envFile) { Get-Content $envFile -Raw } else { "" }
+    if ($content -match "(?m)^\s*$name\s*=") {
+        $content = [regex]::Replace($content, "(?m)^\s*$name\s*=.*$", "$name=$value")
+    } else {
+        $content = $content.TrimEnd() + "`n$name=$value`n"
+    }
+    Set-Content -Path $envFile -Value $content -Encoding UTF8 -NoNewline
+}
+
+$DbBackend = if ($env:DB_BACKEND) { $env:DB_BACKEND } else { Get-EnvValue "DB_BACKEND" }
+if (-not $DbBackend) { $DbBackend = "optimusdb" }
+$DbBackend = $DbBackend.ToLower()
+if ($DbBackend -notin @("mysql", "optimusdb")) { Write-Fail "DB_BACKEND must be mysql or optimusdb (got '$DbBackend')"; exit 1 }
+if ($env:DB_BACKEND) { Set-EnvValue "DB_BACKEND" $DbBackend }
+
+$OptimusUrl = Get-EnvValue "OPTIMUSDB_URL"
+# Local container unless OPTIMUSDB_URL points at some other node/cluster.
+$UseLocalOptimusDb = ($DbBackend -eq "optimusdb") -and (-not $OptimusUrl -or $OptimusUrl -match "//optimusdb:")
+if ($DbBackend -eq "optimusdb" -and $OptimusUrl -match "localhost|127\.0\.0\.1") {
+    Write-Warn "OPTIMUSDB_URL=$OptimusUrl would point the app container at itself — comment it out in .env for Docker"
+}
+
+if ($DbBackend -eq "mysql")      { $dbServices = @("mysql");     $profiles = "mysql" }
+elseif ($UseLocalOptimusDb)      { $dbServices = @("optimusdb"); $profiles = "optimusdb" }
+else                             { $dbServices = @();            $profiles = "" }
+Set-EnvValue "COMPOSE_PROFILES" $profiles
+$env:COMPOSE_PROFILES = $profiles
+
+if ($DbBackend -eq "mysql") {
+    Write-Ok "Database backend: MySQL (container optimus-mysql)"
+} elseif ($UseLocalOptimusDb) {
+    Write-Ok "Database backend: OptimusDB (container optimusdb, tables $(Get-EnvValue 'OPTIMUSDB_TABLE_PREFIX')*)"
+    Write-Warn "Data in MySQL is NOT copied automatically — see 'pnpm db:migrate:optimusdb' (README §Database backend)"
+} else {
+    Write-Ok "Database backend: external OptimusDB at $OptimusUrl (no DB container started)"
+}
+
+# ── OptimusDB container: the TinyLlama model its image expects ───────────────
+# The published OptimusDB image ships a 0-byte placeholder at
+# /models/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf, so llama-server inside it
+# crash-loops. docker-compose.yml mounts .\optimusdb-models\<file> over it; make
+# sure the real file is there (≈640 MB, downloaded once). If it is missing,
+# Docker would create a DIRECTORY at that path and the mount would fail.
+if ($UseLocalOptimusDb) {
+    $tlDir  = Join-Path $BASE "optimusdb-models"
+    $tlFile = Join-Path $tlDir "tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf"
+    $tlUrl  = "https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/main/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf"
+    if (Test-Path $tlFile -PathType Container) {
+        Write-Warn "$tlFile is a folder (left by an earlier mount) — removing it"
+        Remove-Item $tlFile -Recurse -Force
+    }
+    if (-not (Test-Path $tlFile) -or (Get-Item $tlFile).Length -lt 100MB) {
+        New-Item -ItemType Directory -Force $tlDir | Out-Null
+        Write-Step "Downloading TinyLlama GGUF for OptimusDB (≈640 MB, one time)..."
+        & curl.exe -L --fail -o $tlFile $tlUrl
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $tlFile) -or (Get-Item $tlFile).Length -lt 100MB) {
+            Write-Fail "TinyLlama download failed — fetch it manually into $tlFile"; exit 1
+        }
+    }
+    Write-Ok ("TinyLlama model present ({0:N0} MB)" -f ((Get-Item $tlFile).Length / 1MB))
 }
 
 # =============================================================================
@@ -483,9 +570,9 @@ Write-Warn "Subsequent runs reuse cached layers and start in 1-2 min."
 
 # <PADDLE> "paddle-ocr" added to BOTH branches of the service list.
 if ($DeployQwenVl) {
-    $composeServices = @("mysql", "vlm", "qwen-vl", "gemma-vl", "qwen3vl", "qwen35", "mineru-service", "paddle-ocr", "app")
+    $composeServices = $dbServices + @("vlm", "qwen-vl", "gemma-vl", "qwen3vl", "qwen35", "mineru-service", "paddle-ocr", "app")
 } else {
-    $composeServices = @("mysql", "vlm", "gemma-vl", "qwen3vl", "qwen35", "mineru-service", "paddle-ocr", "app")
+    $composeServices = $dbServices + @("vlm", "gemma-vl", "qwen3vl", "qwen35", "mineru-service", "paddle-ocr", "app")
     docker compose stop qwen-vl 2>$null | Out-Null
     docker compose rm -f qwen-vl 2>$null | Out-Null
 }
@@ -504,15 +591,31 @@ Write-Ok "Containers started in detached mode"
 # =============================================================================
 Write-Header "STEP 7: Waiting for services to be ready"
 
-Write-Step "Waiting for MySQL (healthcheck: mysqladmin ping)..."
-$maxWait = 90; $waited = 0; $mysqlReady = $false
-while ($waited -lt $maxWait) {
-    Start-Sleep -Seconds 5; $waited += 5
-    $health = docker inspect -f "{{.State.Health.Status}}" optimus-mysql 2>$null
-    if ($health -eq "healthy") { $mysqlReady = $true; break }
-    Write-Host "  ...MySQL $health ($waited`s / $maxWait`s)" -ForegroundColor DarkGray
+$mysqlReady = $false
+if ($DbBackend -eq "mysql") {
+    Write-Step "Waiting for MySQL (healthcheck: mysqladmin ping)..."
+    $maxWait = 90; $waited = 0
+    while ($waited -lt $maxWait) {
+        Start-Sleep -Seconds 5; $waited += 5
+        $health = docker inspect -f "{{.State.Health.Status}}" optimus-mysql 2>$null
+        if ($health -eq "healthy") { $mysqlReady = $true; break }
+        Write-Host "  ...MySQL $health ($waited`s / $maxWait`s)" -ForegroundColor DarkGray
+    }
+    if ($mysqlReady) { Write-Ok "MySQL is healthy" } else { Write-Warn "MySQL not healthy after ${maxWait}s — docker logs optimus-mysql" }
+} elseif ($UseLocalOptimusDb) {
+    Write-Step "Waiting for OptimusDB (healthcheck: sqldml SELECT 1)..."
+    $maxWait = 300; $waited = 0; $optimusReady = $false
+    while ($waited -lt $maxWait) {
+        Start-Sleep -Seconds 10; $waited += 10
+        $health = docker inspect -f "{{.State.Health.Status}}" optimusdb 2>$null
+        if ($health -eq "healthy") { $optimusReady = $true; break }
+        Write-Host "  ...OptimusDB $health ($waited`s / $maxWait`s)" -ForegroundColor DarkGray
+    }
+    if ($optimusReady) { Write-Ok "OptimusDB is healthy (http://localhost:8089/swarmkb/command)" }
+    else { Write-Warn "OptimusDB not healthy after ${maxWait}s — docker logs optimusdb" }
+} else {
+    Write-Ok "Using external OptimusDB at $OptimusUrl — the app checks it on first database call"
 }
-if ($mysqlReady) { Write-Ok "MySQL is healthy" } else { Write-Warn "MySQL not healthy after ${maxWait}s — docker logs optimus-mysql" }
 
 Write-Step "Waiting for vlm-service (probing GET http://localhost:8300/health)..."
 $maxWait = 600; $waited = 0; $vlmReady = $false
@@ -619,6 +722,10 @@ ON DUPLICATE KEY UPDATE
     $seedSql | docker exec -i optimus-mysql mysql -uroot -p$MYSQL_ROOT_PASS $MYSQL_DB 2>&1 | Out-Null
     if ($LASTEXITCODE -eq 0) { Write-Ok "Default engine seeded to surya" }
     else { Write-Warn "Could not seed engine config — set manually via Configuration page" }
+} elseif ($DbBackend -eq "optimusdb") {
+    # Not seeded on OptimusDB: the app owns id allocation there, and the default
+    # engine already comes from VLM_ENGINE in .env until a user saves Configuration.
+    Write-Ok "OptimusDB backend — default engine comes from VLM_ENGINE=$(Get-EnvValue 'VLM_ENGINE')"
 } else {
     Write-Warn "Skipped engine seed (MySQL not ready)"
 }
@@ -661,7 +768,13 @@ Write-Host "  Qwen3VL  : http://localhost:8600/health  (Qwen3-VL-8B GGUF)" -Fore
 Write-Host "  Qwen35   : http://localhost:8800/health  (Qwen3.5-4B GGUF)" -ForegroundColor Cyan
 Write-Host "  MinerU   : http://localhost:8700/health  (MinerU reader sidecar)" -ForegroundColor Cyan
 Write-Host "  Paddle   : http://localhost:8900/health  (PaddleOCR PP-StructureV3 + KIE)" -ForegroundColor Cyan   # <PADDLE>
-Write-Host "  MySQL    : localhost:3306  (db: invoice_automation)" -ForegroundColor Cyan
+if ($DbBackend -eq "mysql") {
+    Write-Host "  Database : MySQL  localhost:3306  (db: invoice_automation)" -ForegroundColor Cyan
+} elseif ($UseLocalOptimusDb) {
+    Write-Host "  Database : OptimusDB  http://localhost:8089/swarmkb  (tables $(Get-EnvValue 'OPTIMUSDB_TABLE_PREFIX')*)" -ForegroundColor Cyan
+} else {
+    Write-Host "  Database : OptimusDB  $OptimusUrl" -ForegroundColor Cyan
+}
 Write-Host ""
 Write-Host "  Useful commands:" -ForegroundColor DarkGray
 Write-Host "    docker compose logs -f app             # app logs (tail)" -ForegroundColor DarkGray

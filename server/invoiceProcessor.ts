@@ -158,6 +158,8 @@ export async function processInvoiceById(
 
     try {
         await updateInvoiceStatus(invoiceId, "processing");
+        // Timing shown per invoice in the UI (detail page + list column).
+        const timingStartedAt = new Date();
         await report("Starting extraction");
         await deleteLineItemsByInvoiceId(invoiceId);
 
@@ -201,8 +203,10 @@ export async function processInvoiceById(
 
         // ═══ STEP 1: Classify document type ═══
         await report("Classifying & extracting (OCR/VLM)");
+        const tExtract0 = Date.now();
         const { classification, extraction: extractionResult } =
             await classifyAndExtract(tempPath, engineToUse, useNativeText);
+        const extractionSeconds = Math.round((Date.now() - tExtract0) / 100) / 10;
         const docType = classification.documentType;
         const handling = classification.handling;
 
@@ -427,6 +431,13 @@ export async function processInvoiceById(
                 _vlm_engine: (extractionResult as any)._vlm_engine,
                 _vlm_extraction_method: (extractionResult as any)._vlm_extraction_method,
                 _vlm_raw_text: (extractionResult as any)._vlm_raw_text,
+                // ── Timing (UI: "Processing time"). total = processedAt − startedAt
+                _timing: {
+                    startedAt:         timingStartedAt.toISOString(),
+                    extractionSeconds,                                        // classify + read/OCR/vision step
+                    engineSeconds:     (extractionResult as any)._vlm_elapsed_s ?? null, // reported by the extraction service
+                    engine:            (extractionResult as any)._vlm_engine ?? engineToUse ?? null,
+                },
             };
 
             // Credit note specific fields

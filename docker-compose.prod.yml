@@ -32,6 +32,7 @@ services:
   mysql:
     image: mysql:8.0
     container_name: optimus-mysql
+    profiles: ["mysql"]          # DB_BACKEND=mysql → COMPOSE_PROFILES includes "mysql"
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-optimus123}"
@@ -82,9 +83,9 @@ services:
       SEMANTIC_TIMEOUT: "120"
       LLAMA_N_THREADS: "12"
       LLAMA_N_THREADS_BATCH: "12"
-      LLAMA_N_CTX: "4096"
+      LLAMA_N_CTX: "8192"            # prompt ≈2.9k tokens + invoice text + answer; KV cache ≈0.3 GB
       LLAMA_N_BATCH: "512"
-      SEMANTIC_MAX_TOKENS: "1024"
+      SEMANTIC_MAX_TOKENS: "2048"    # worst-case cap; the model stops when the JSON closes
       AUTO_SCANNED_ENGINE: "${AUTO_SCANNED_ENGINE:-surya}"
       OPTIMUS_CLIENT_PROFILE: "/app/data/client_profiles/metro.json"
     mem_limit: 20g
@@ -96,9 +97,6 @@ services:
       timeout: 10s
       retries: 12
       start_period: 900s
-    depends_on:
-      mysql:
-        condition: service_healthy
 
   # ── Gemma 3 4B-it vision service (llama.cpp/GGUF backend) ───────────────────
   gemma-vl:
@@ -124,9 +122,11 @@ services:
       LOG_LEVEL: "INFO"
       LLAMA_N_THREADS: "12"
       LLAMA_N_THREADS_BATCH: "12"
-      LLAMA_N_CTX: "4096"
+      LLAMA_N_CTX: "8192"            # prompt ≈2.5k + PDF text + 256 image tokens + answer
       LLAMA_N_BATCH: "1024"
-      GEMMA_MAX_NEW_TOKENS: "512"
+      GEMMA_MAX_NEW_TOKENS: "1536"    # worst-case cap; the model stops when the JSON closes
+      GEMMA_JSON_GRAMMAR: "0"         # grammar sampling is slow on Gemma's large vocabulary; set "1" only if output is malformed
+      GEMMA_TEXT_GROUNDING: "1"       # digital PDFs: send the text layer so ΑΦΜ/dates/names are copied, not read from pixels
       GEMMA_VL_DPI: "100"
     mem_limit: 20g
     networks:
@@ -256,6 +256,36 @@ services:
       retries: 3
       start_period: 300s
 
+  # ── OptimusDB (optional database backend; profile "optimusdb") ─────────────
+  # Used when DB_BACKEND=optimusdb. The app talks to its `sqldml` command and
+  # keeps its tables (prefixed oi_) in the node's SQLite knowledge base.
+  # To use an existing OptimusDB node/cluster instead, leave this profile off and
+  # point OPTIMUSDB_URL at it.
+  optimusdb:
+    image: ${OPTIMUSDB_IMAGE:-ghcr.io/georgegeorgakakos/optimusdb:latest}
+    container_name: optimusdb
+    restart: unless-stopped
+    profiles: ["optimusdb"]
+    # No `ports:` — reached internally as optimusdb:8089.
+    volumes:
+      - optimusdb-data:/root/.cache/optimusdb     # SQLite KB + OrbitDB stores/cache
+      # The IPFS (Kubo) blockstore lives at ./swarmkbIpfs relative to the process
+      # cwd (/root), NOT under /root/.cache/optimusdb. It must persist together with
+      # the OrbitDB stores above, otherwise on recreate OrbitDB reopens stores whose
+      # blocks are gone and hangs forever (after `kbdata`) before starting the HTTP API.
+      - optimusdb-ipfs:/root/swarmkbIpfs
+      # The published image ships a 0-byte placeholder at this path, so TinyLlama
+      # (llama-server inside the image) crash-loops. Mount the real GGUF here.
+      - ./optimusdb-models/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf:/models/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf:ro
+    networks:
+      - optimus
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -X POST http://localhost:8089/swarmkb/command -H 'Content-Type: application/json' -d '{\"method\":{\"cmd\":\"sqldml\",\"argcnt\":1},\"sqldml\":\"SELECT 1 AS ok\"}' | grep -q '\"ok\"' || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 120s
+
   # ── Node.js app (React + Express + tRPC) — the ONLY public service ──────────
   app:
     image: optimus-app
@@ -267,6 +297,12 @@ services:
       NODE_ENV: production
       PORT: "3000"
       DATABASE_URL: "mysql://root:${MYSQL_ROOT_PASSWORD:-optimus123}@mysql:3306/invoice_automation"
+      # ── Database backend: optimusdb (default) | mysql (legacy) ──
+      DB_BACKEND: "${DB_BACKEND:-optimusdb}"
+      OPTIMUSDB_URL: "${OPTIMUSDB_URL:-http://optimusdb:8089}"
+      OPTIMUSDB_CONTEXT: "${OPTIMUSDB_CONTEXT:-swarmkb}"
+      OPTIMUSDB_TOKEN: "${OPTIMUSDB_TOKEN:-}"
+      OPTIMUSDB_TABLE_PREFIX: "${OPTIMUSDB_TABLE_PREFIX:-oi_}"
       VLM_SERVICE_URL: "http://vlm:8100"
       JWT_SECRET: "${JWT_SECRET:?Set JWT_SECRET in .env — generate a 64-char hex}"
       VLM_ENGINE: "${VLM_ENGINE:-auto}"
@@ -274,18 +310,26 @@ services:
       BUSINESS_PORTAL_API_KEY: "${BUSINESS_PORTAL_API_KEY:-}"
     volumes:
       - uploads:/app/uploads
+      - extractions:/app/extractions   # extraction JSON exports (Extractions page); survive app rebuilds
       - type: bind
         source: ./data/client_profiles
         target: /app/data/client_profiles
     depends_on:
-      mysql:
+      mysql:                       # only when the mysql profile is active
         condition: service_healthy
+        required: false
+      optimusdb:                   # only when the optimusdb profile is active
+        condition: service_healthy
+        required: false
       vlm:
         condition: service_healthy
     networks:
       - optimus
 
 volumes:
+  extractions:
+  optimusdb-data:
+  optimusdb-ipfs:
   mysql-data:
   vlm-cache:
   llama-models:

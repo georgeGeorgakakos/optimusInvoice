@@ -18,7 +18,7 @@ import {
     InsertTransformationRule,
     InsertConfiguration,
 } from "../drizzle/schema";
-import { getDb } from "./db";
+import { getDb, isOptimusDbBackend } from "./db";
 
 // ============================================================================
 // INVOICES
@@ -66,6 +66,8 @@ export async function getInvoicesByUserId(userId: number) {
             createdAt: invoices.createdAt,
             updatedAt: invoices.updatedAt,
             processedAt: invoices.processedAt,
+            queuedAt: invoices.queuedAt,
+            startedAt: invoices.startedAt,
             supplierName: suppliers.name,
             supplierTaxId: suppliers.taxId,
             uploaderName: users.name,
@@ -91,8 +93,11 @@ export async function updateInvoiceStatus(
         .set({
             status,
             errorMessage,
+            // Stamp the end time for every final state (review_needed included),
+            // so the UI can show processing time = processedAt − startedAt.
             processedAt:
-                status === "completed" || status === "failed" ? new Date() : undefined,
+                status === "completed" || status === "failed" || status === "review_needed"
+                    ? new Date() : undefined,
         })
         .where(eq(invoices.id, id));
 }
@@ -1429,6 +1434,38 @@ export async function enqueueInvoice(invoiceId: number, batchId?: string) {
 export async function claimNextQueuedInvoice(): Promise<{ id: number; userId: number } | null> {
     const db = await getDb();
     if (!db) return null;
+
+    // ── OptimusDB backend: no transactions / row locks over the proxy driver ──
+    // Optimistic claim instead: pick the head of the queue, then flip it with a
+    // conditional UPDATE that only succeeds while the row is still 'queued'.
+    // SQLite serialises writes, so exactly one claimer wins; a loser simply
+    // tries the next candidate. Equivalent outcome to SKIP LOCKED.
+    if (isOptimusDbBackend()) {
+        for (let attempt = 0; attempt < 5; attempt++) {
+            const rows: any = await db.execute(sql`
+                SELECT id, userId
+                FROM invoices
+                WHERE status = 'queued'
+                ORDER BY priority ASC, queuedAt ASC
+                LIMIT 1
+            `);
+            const list = Array.isArray(rows) && Array.isArray(rows[0]) ? rows[0] : [];
+            const row = list[0];
+            if (!row) return null;
+            const id = Number(row.id);
+            const res: any = await db.execute(sql`
+                UPDATE invoices
+                SET status = 'processing',
+                    startedAt = NOW(),
+                    retryCount = retryCount + 1,
+                    progress = 'Starting'
+                WHERE id = ${id} AND status = 'queued'
+            `);
+            const header = Array.isArray(res) ? res[0] : res;
+            if (Number(header?.affectedRows ?? 0) > 0) return { id, userId: Number(row.userId) };
+        }
+        return null;
+    }
 
     let claimed: { id: number; userId: number } | null = null;
 

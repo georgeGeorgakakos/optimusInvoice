@@ -8,6 +8,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { trpc } from "@/lib/trpc";
+import { getProcessingTiming, fmtDuration, durationTone } from "@/lib/processingTime";
 import {
   FileText,
   Upload,
@@ -366,6 +367,7 @@ export default function InvoiceList() {
         "Payment Method",
         // Audit
         "Processed At",
+        "Processing Time (s)",
         "Created At",
         // Lines
         "Line: Code",
@@ -416,6 +418,7 @@ export default function InvoiceList() {
           extracted.paymentMethod || "",
           // Audit
           inv.processedAt ? new Date(inv.processedAt).toLocaleString("en-GB") : "",
+          (() => { const s = getProcessingTiming(inv, extracted).totalSeconds; return s === null ? "" : Math.round(s); })(),
           inv.createdAt   ? new Date(inv.createdAt).toLocaleString("en-GB")   : "",
         ];
 
@@ -844,6 +847,27 @@ export default function InvoiceList() {
                           >
                       {cfg.label}
                     </span>
+
+                          {/* Processing time */}
+                          {(() => {
+                            const tm = getProcessingTiming(invoice);
+                            if (tm.totalSeconds === null) return <span className="w-[92px] shrink-0" />;
+                            const tip =
+                                `Processing ${fmtDuration(tm.totalSeconds)}` +
+                                (tm.extractionSeconds !== null ? ` · extraction ${fmtDuration(tm.extractionSeconds)}` : "") +
+                                (tm.engineSeconds !== null ? ` · engine ${fmtDuration(tm.engineSeconds)}` : "") +
+                                (tm.engine ? ` (${tm.engine})` : "") +
+                                (tm.queueSeconds !== null ? ` · waited ${fmtDuration(tm.queueSeconds)} in queue` : "");
+                            return (
+                                <span
+                                    title={tip}
+                                    className={`w-[92px] shrink-0 justify-center text-[11px] font-semibold tabular-nums px-2 py-1 rounded-full border flex items-center gap-1 ${durationTone(tm.totalSeconds)}`}
+                                >
+                          <Clock className="h-3 w-3" />
+                                  {fmtDuration(tm.totalSeconds)}
+                        </span>
+                            );
+                          })()}
 
                           {/* Amount */}
                           {invoice.totalAmount &&

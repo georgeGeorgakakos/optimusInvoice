@@ -113,8 +113,33 @@ SEMANTIC_ENABLED  = os.getenv("SEMANTIC_ENABLED", "1") == "1"
 SEMANTIC_MODEL    = os.getenv("SEMANTIC_MODEL", "qwen2.5:3b")
 SEMANTIC_TIMEOUT  = int(os.getenv("SEMANTIC_TIMEOUT", "120"))
 LLAMA_CACHE_DIR   = os.getenv("LLAMA_CACHE_DIR", "/root/.cache/llama")
-LLAMA_N_CTX       = int(os.getenv("LLAMA_N_CTX", "4096"))
+LLAMA_N_CTX       = int(os.getenv("LLAMA_N_CTX", "8192"))
 LLAMA_N_THREADS   = int(os.getenv("LLAMA_N_THREADS", "4"))
+# Prompt-processing (prefill) settings. These were set in docker-compose but never
+# passed to llama.cpp, so prefill ran on llama-cpp-python's defaults.
+LLAMA_N_THREADS_BATCH = int(os.getenv("LLAMA_N_THREADS_BATCH", str(LLAMA_N_THREADS)))
+LLAMA_N_BATCH     = int(os.getenv("LLAMA_N_BATCH", "512"))
+# Upper bound on generated tokens. The model stops as soon as the JSON closes, so
+# this only limits the worst case; the effective value is further capped by the
+# room left in the context window (see _run_inference).
+SEMANTIC_MAX_TOKENS = int(os.getenv("SEMANTIC_MAX_TOKENS", "2048"))
+# Minimum room kept for the answer; the invoice text is trimmed to guarantee it.
+SEMANTIC_MIN_OUTPUT = int(os.getenv("SEMANTIC_MIN_OUTPUT", "768"))
+# Character cap on the invoice text sent to the model.
+SEMANTIC_TEXT_CAP = int(os.getenv("SEMANTIC_TEXT_CAP", "8000"))
+
+# Canonical output shape. The model is told to OMIT null keys (fewer output
+# tokens = faster on CPU); _parse_response restores every key as null so the
+# validation pass and the Node layer see exactly the same shape as before.
+_TOP_KEYS = ("invoiceNumber", "invoiceDate", "orderNumber", "currency", "paymentMethod",
+             "subtotal", "vatAmount", "vatRate", "total", "payableAmount",
+             "withholdingTax", "mark")
+_ISSUER_KEYS = ("name", "vatNumber", "taxId", "registrationNumber", "address", "city",
+                "postCode", "country", "doy", "profession", "manager", "phone",
+                "email", "iban", "swift", "bank")
+_RECIPIENT_KEYS = ("name", "contactPerson", "vatNumber", "taxId", "registrationNumber",
+                   "address", "city", "postCode", "country", "doy", "manager",
+                   "branch", "phone", "email")
 
 
 # ── Mixed-format numeric parsing ───────────────────────────────────────────────
@@ -237,7 +262,15 @@ SYSTEM_PROMPT = (
 
 EXTRACTION_PROMPT = """Extract all invoice fields from the text below.
 
-Return a JSON object with EXACTLY this structure:
+OUTPUT FORMAT (important for speed):
+- Return ONE JSON object on a SINGLE line: no indentation, no line breaks, no
+  spaces after ':' or ','.
+- OMIT every key whose value is null or not printed on the invoice. Never write
+  null. Omit issuer/recipient sub-keys that are not printed. Wherever the rules
+  below say "set X to null", omit X instead.
+- In lineItems, omit supplierCode/unit/vatRate when not printed.
+
+The keys you may use (descriptions show the expected value type):
 {
   "invoiceNumber": "string or null",
   "invoiceDate": "string or null",
@@ -302,6 +335,15 @@ Rules:
 - issuer = company ISSUING the invoice (seller/supplier at top of document)
 - recipient = company RECEIVING the invoice (buyer/client — "To:" / "Bill To:" / "Πελάτης")
 - ΑΦΜ = vatNumber, ΔΟΥ = doy, ΜΑΡΚ = mark (Greek fields)
+- GREEK myDATA INVOICES ("Τιμολόγιο Παροχής Υπηρεσιών" / "Τιμολόγιο Πώλησης"):
+  • invoiceNumber = "Σειρά" + "Α.Α." joined by a space (e.g. Σειρά "Α", Α.Α. "62" → "Α 62").
+    The 15-digit "ΜΑΡΚ" is NEVER the invoice number — it goes in mark.
+  • The top block (Επωνυμία / Α.Φ.Μ. / Επάγγελμα / Δ.Ο.Υ. / Διεύθυνση) is the ISSUER;
+    "Επάγγελμα" is issuer.profession, never its name. The "Στοιχεία Πελάτη" block is the RECIPIENT.
+  • Dates are DD/MM/YYYY (30/11/2026 → "2026-11-30").
+  • lineItems[].totalPrice = the line's NET value before VAT: the "Αξία (€)" column,
+    NOT "Τελ. Αξία (€)" (which includes VAT). The sum of totalPrice must equal subtotal.
+  • "Παρακρατούμενοι" → withholdingTax; "Πληρωτέο" → payableAmount (total − withholding).
 - Include ALL product/service rows in lineItems — never omit items
 - Do NOT include header, subtotal, or total rows in lineItems
 - Do NOT use a COLUMN HEADER as a line-item description. Greek table headers like
@@ -411,6 +453,8 @@ Rules:
   If no corporate-suffix line exists in the block, use the most company-like line as recipient.name.
   CRITICAL: The placeholders above are illustrative only — never copy them into the output. Extract the actual values from THIS invoice text.
 
+Remember: one compact single-line JSON object, null keys omitted.
+
 Invoice text:
 ---
 {TEXT}
@@ -473,6 +517,7 @@ class SemanticExtractor:
 
     def __init__(self, model_key: str = SEMANTIC_MODEL):
         self.model_key = model_key
+        self._last_stats: Dict[str, Any] = {}
         self._llm: Any = None          # llama_cpp.Llama instance (lazy-loaded)
         self._load_attempts = 0        # bounded retries (was a permanent one-shot latch)
         self._available: Optional[bool] = None
@@ -534,6 +579,8 @@ class SemanticExtractor:
                 model_path    = str(model_path),
                 n_ctx         = LLAMA_N_CTX,
                 n_threads     = LLAMA_N_THREADS,
+                n_threads_batch = LLAMA_N_THREADS_BATCH,
+                n_batch       = LLAMA_N_BATCH,
                 n_gpu_layers  = 0,          # CPU only
                 verbose       = False,
                 # use_mlock locks the full model into RAM. On a memory-tight box
@@ -545,7 +592,9 @@ class SemanticExtractor:
             )
             elapsed = round(time.perf_counter() - t0, 1)
             log.info(f"[Semantic] Model loaded in {elapsed}s "
-                     f"(ctx={LLAMA_N_CTX}, threads={LLAMA_N_THREADS})")
+                     f"(ctx={LLAMA_N_CTX}, threads={LLAMA_N_THREADS}, "
+                     f"threads_batch={LLAMA_N_THREADS_BATCH}, n_batch={LLAMA_N_BATCH}, "
+                     f"max_tokens={SEMANTIC_MAX_TOKENS})")
             return True
         except Exception as e:
             log.error(f"[Semantic] Failed to load model: {e}")
@@ -568,6 +617,7 @@ class SemanticExtractor:
         try:
             raw_json = self._run_inference(ocr_text)
             result   = self._parse_response(raw_json)
+            result["_semantic_tokens"] = dict(self._last_stats)
 
             # ── Validation pass — cross-reference LLM output against raw OCR text
             # Catches hallucinations (fabricated VAT numbers, fake totals),
@@ -578,9 +628,13 @@ class SemanticExtractor:
             result["_validation_elapsed"] = round(time.perf_counter() - validation_t0, 3)
 
             elapsed  = round(time.perf_counter() - t0, 1)
+            st = self._last_stats
             log.info(
                 f"[Semantic] Extracted in {elapsed}s — "
-                f"issuer={result.get('issuer', {}).get('name')} "
+                f"prompt={st.get('prompt_tokens')} tok, "
+                f"output={st.get('completion_tokens')} tok "
+                f"({st.get('gen_tok_per_s')} tok/s incl. prefill), "
+                f"issuer={(result.get('issuer') or {}).get('name')} "
                 f"items={len(result.get('lineItems', []))} "
                 f"total={result.get('total')} "
                 f"validation_issues={len(result.get('_validation_issues', []))}"
@@ -607,19 +661,60 @@ class SemanticExtractor:
         # 5000-char cap was truncating multi-section invoices BEFORE the totals
         # block at the bottom — the single most important data to extract. The
         # flatten step above frees enough budget that the totals now survive.
-        capped = text[:8000]
-        prompt = EXTRACTION_PROMPT.replace("{TEXT}", capped)
+        capped = text[:SEMANTIC_TEXT_CAP]
 
-        # Use chat completion format (works for all instruct models)
+        # Fit prompt + answer inside the context window. Previously max_tokens was
+        # a fixed 1500 on top of a ~2.9k-token prompt, which exceeded n_ctx=4096 for
+        # EVERY invoice ("Requested tokens (4356) exceed context window") and sent
+        # all of them to the regex fallback. Now: measure the prompt, trim the
+        # invoice text only if needed, and give the answer whatever room is left.
+        def _count(prompt_text: str) -> int:
+            toks = self._llm.tokenize(
+                (SYSTEM_PROMPT + "\n" + prompt_text).encode("utf-8"), add_bos=True
+            )
+            return len(toks) + 32   # chat-template role markers
+
+        prompt = EXTRACTION_PROMPT.replace("{TEXT}", capped)
+        prompt_tokens = _count(prompt)
+        for _ in range(4):
+            room = LLAMA_N_CTX - prompt_tokens
+            if room >= SEMANTIC_MIN_OUTPUT or len(capped) < 500:
+                break
+            # Trim proportionally to the shortfall (≈3 chars/token), keep the head
+            # AND the tail of the text so the totals block survives.
+            cut = int((SEMANTIC_MIN_OUTPUT - room) * 3.2) + 200
+            keep = max(500, len(capped) - cut)
+            head = int(keep * 0.6)
+            capped = capped[:head] + "\n...\n" + capped[-(keep - head):]
+            prompt = EXTRACTION_PROMPT.replace("{TEXT}", capped)
+            prompt_tokens = _count(prompt)
+            log.warning(f"[Semantic] Invoice text trimmed to {len(capped)} chars to fit n_ctx={LLAMA_N_CTX}")
+
+        max_tokens = max(64, min(SEMANTIC_MAX_TOKENS, LLAMA_N_CTX - prompt_tokens))
+
+        t0 = time.perf_counter()
         response = self._llm.create_chat_completion(
             messages=[
                 {"role": "system",  "content": SYSTEM_PROMPT},
                 {"role": "user",    "content": prompt},
             ],
-            max_tokens  = 1500,
+            max_tokens  = max_tokens,
             temperature = 0.0,    # deterministic
             stop        = ["```", "\n\n\n"],
         )
+        dt = time.perf_counter() - t0
+        usage = response.get("usage") or {}
+        out_tok = usage.get("completion_tokens")
+        self._last_stats = {
+            "prompt_tokens":     usage.get("prompt_tokens", prompt_tokens),
+            "completion_tokens": out_tok,
+            "max_tokens":        max_tokens,
+            "seconds":           round(dt, 2),
+            "gen_tok_per_s":     round(out_tok / dt, 2) if out_tok and dt > 0 else None,
+            "finish_reason":     (response["choices"][0] or {}).get("finish_reason"),
+        }
+        if self._last_stats["finish_reason"] == "length":
+            log.warning(f"[Semantic] Output hit max_tokens={max_tokens} — JSON may be truncated")
         return response["choices"][0]["message"]["content"]
 
     # ── Response parsing ──────────────────────────────────────────────────────
@@ -638,6 +733,20 @@ class SemanticExtractor:
         if start == -1 or end <= start:
             raise ValueError(f"No JSON in response: {text[:200]}")
         data = json.loads(text[start:end + 1])
+
+        # The prompt asks the model to omit null keys (fewer tokens to generate);
+        # put every key back as null so downstream code sees the full shape.
+        for k in _TOP_KEYS:
+            data.setdefault(k, None)
+        for party, keys in (("issuer", _ISSUER_KEYS), ("recipient", _RECIPIENT_KEYS)):
+            block = data.get(party)
+            if not isinstance(block, dict):
+                block = {}
+            for k in keys:
+                block.setdefault(k, None)
+            data[party] = block
+        if not isinstance(data.get("lineItems"), list):
+            data["lineItems"] = []
 
         # Normalise numeric fields (mixed EU/US formats via _normalize_number).
         # default=None: a present-but-unparseable monetary field becomes null

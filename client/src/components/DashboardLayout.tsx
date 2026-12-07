@@ -19,7 +19,7 @@ import {
   SidebarTrigger,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { getLoginUrl } from "@/const";
+import { getLoginUrl, isOAuthConfigured } from "@/const";
 import { useIsMobile } from "@/hooks/useMobile";
 import {
   LayoutDashboard,
@@ -115,52 +115,7 @@ export default function DashboardLayout({
 
   if (loading) return <DashboardLayoutSkeleton />;
 
-  if (!user) {
-    return (
-        <div className="relative flex items-center justify-center min-h-screen overflow-hidden bg-[#0a0e1a]">
-          <div
-              className="pointer-events-none absolute -top-40 -right-32 h-[520px] w-[520px] rounded-full opacity-30"
-              style={{ background: "radial-gradient(circle,#6366F1 0%,transparent 70%)" }}
-          />
-          <div
-              className="pointer-events-none absolute -bottom-40 -left-32 h-[460px] w-[460px] rounded-full opacity-25"
-              style={{ background: "radial-gradient(circle,#22D3EE 0%,transparent 70%)" }}
-          />
-          <div className="brand-grid pointer-events-none absolute inset-0 opacity-40" />
-
-          <div className="relative z-10 flex flex-col items-center gap-8 p-8 max-w-md w-full">
-            <div className="flex flex-col items-center gap-6">
-              <img
-                  src="/logo-circle.png"
-                  alt="Optimus"
-                  className="h-28 w-28 brand-glow rounded-full"
-              />
-              <div className="text-center">
-                <h1 className="text-3xl font-bold tracking-tight text-white mb-2">
-                  Welcome to <span className="text-white">Optimus</span><span className="brand-gradient-text">Invoice</span>
-                </h1>
-                <p className="text-sm text-slate-400">
-                  Sign in to manage your invoice automation
-                </p>
-              </div>
-            </div>
-            <Button
-                onClick={() => {
-                  window.location.href = getLoginUrl();
-                }}
-                size="lg"
-                className="w-full border-0 text-white shadow-lg transition-all hover:brightness-110"
-                style={{ backgroundImage: "linear-gradient(120deg,#22D3EE,#6366F1,#A855F7)" }}
-            >
-              Sign in
-            </Button>
-            <p className="text-xs text-slate-500">
-              Autonomous AP engine · Invoice Intelligence
-            </p>
-          </div>
-        </div>
-    );
-  }
+  if (!user) return <StartScreen />;
 
   return (
       <SidebarProvider
@@ -568,5 +523,104 @@ function DashboardLayoutContent({
           <main className="flex-1 p-6 bg-muted/30">{children}</main>
         </SidebarInset>
       </>
+  );
+}
+
+/* ── Starting screen (shown when no user is signed in) ─────────────────────
+ * Split layout: dark brand panel with the IMU / ICCS affiliation on the left,
+ * sign-in on the right. Logos live in client/public/logos/.
+ *
+ * With OAuth configured, "Sign in" goes to the OAuth portal. Without it, the
+ * server signs everyone in as the built-in admin, so reaching this screen means
+ * it could not load the user (normally OptimusDB is not answering yet): the
+ * button then retries, and a short note says what to check.
+ */
+function StartScreen() {
+  const oauth = isOAuthConfigured();
+  const steps: [string, string][] = [
+    ["Read.", "Digital PDFs in a fraction of a second; scans go to a reader or a vision model."],
+    ["Match.", "Line items map to your ERP codes; rules learned from corrections stay readable."],
+    ["Post.", "Approved invoices go to SoftOne once; sites sync through OptimusDB."],
+  ];
+  return (
+      <div className="flex min-h-screen flex-wrap bg-white text-slate-900">
+        <section className="flex min-w-0 flex-[1_1_520px] flex-col justify-between gap-12 bg-slate-900 px-8 py-10 text-slate-200 sm:px-14 sm:py-12">
+          <img src="/logo-full.png" alt="OptimusInvoice" className="h-14 w-auto self-start" />
+
+          <div className="flex max-w-[520px] flex-col gap-7">
+            <h2 className="font-heading text-3xl font-extrabold leading-tight tracking-tight text-slate-50 sm:text-[44px]">
+              From supplier PDF to posted invoice, on your own hardware.
+            </h2>
+            <ol className="flex flex-col gap-3.5">
+              {steps.map(([title, text], i) => (
+                  <li key={title} className="flex items-start gap-3.5">
+                    <span className="flex h-8 w-8 flex-none items-center justify-center rounded-[10px] bg-indigo-950 text-sm font-extrabold text-indigo-300">
+                      {i + 1}
+                    </span>
+                    <span className="text-[15px] leading-relaxed text-slate-300">
+                      <strong className="text-slate-50">{title}</strong> {text}
+                    </span>
+                  </li>
+              ))}
+            </ol>
+          </div>
+
+          <div className="flex flex-col gap-3.5">
+            <span className="text-[11px] font-bold uppercase tracking-[0.12em] text-slate-500">Developed at</span>
+            <div className="flex flex-wrap items-center gap-7">
+              <img src="/logos/imu-white.png" alt="IMU — Information Management Unit" className="h-[52px] w-auto" />
+              <span aria-hidden="true" className="h-14 w-px bg-slate-700" />
+              <img src="/logos/iccs-white.png" alt="ICCS — Institute of Communication and Computer Systems" className="h-[72px] w-[72px]" />
+            </div>
+            <span className="text-[13px] text-slate-500">
+              Open-weight models · CPU-only · Derived from the Swarmchestrate project
+            </span>
+          </div>
+        </section>
+
+        <section className="flex min-w-0 flex-[1_1_440px] items-center justify-center px-6 py-12 sm:px-10">
+          <main className="flex w-full max-w-[400px] flex-col gap-7">
+            <img src="/logos/optimus-icon.png" alt="" className="h-14 w-14 rounded-[14px]" />
+            <div className="flex flex-col gap-2">
+              <h1 className="font-heading text-[32px] font-extrabold tracking-tight">Welcome back</h1>
+              <p className="text-[15px] leading-relaxed text-slate-600">Sign in to manage your invoice automation.</p>
+            </div>
+
+            <Button
+                size="lg"
+                className="h-[52px] w-full gap-2.5 rounded-xl bg-blue-800 text-base font-bold text-white hover:bg-blue-900"
+                onClick={() => {
+                  if (oauth) window.location.href = getLoginUrl();
+                  else window.location.reload();
+                }}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                <rect x="4" y="10" width="16" height="10" rx="2" />
+                <path d="M8 10V7a4 4 0 0 1 8 0v3" />
+              </svg>
+              {oauth ? "Sign in with your organisation account" : "Sign in"}
+            </Button>
+
+            {!oauth && (
+                <p className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-[13px] leading-relaxed text-amber-900">
+                  The server could not load your account yet. This usually means OptimusDB is still starting.
+                  Wait a minute and press <b>Sign in</b> again. If it keeps happening, check{" "}
+                  <code className="rounded bg-amber-100 px-1 text-[12px]">docker logs optimusdb</code>.
+                </p>
+            )}
+
+            <div className="flex flex-col gap-3 border-t border-slate-200 pt-4">
+              <div className="flex items-center gap-[18px]">
+                <img src="/logos/imu.png" alt="IMU — Information Management Unit" className="h-[34px] w-auto" />
+                <img src="/logos/iccs.png" alt="ICCS — Institute of Communication and Computer Systems" className="h-11 w-11" />
+              </div>
+              <p className="text-xs leading-relaxed text-slate-500">
+                A research prototype of the Information Management Unit (IMU), Institute of Communication and
+                Computer Systems (ICCS), National Technical University of Athens.
+              </p>
+            </div>
+          </main>
+        </section>
+      </div>
   );
 }

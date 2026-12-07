@@ -13,6 +13,8 @@ model_cache
 .env
 vlm-cache
 llama-models
+optimusdb-models
+*.gguf
 .idea
 .vscode
 # Per-service build subfolders are not needed by the app image

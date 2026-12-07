@@ -19,3 +19,11 @@ ResearchPapers/
 # === Added by Upload-OptimusInvoice.ps1 ===
 *.log
 .next/
+
+# OptimusDB: downloaded TinyLlama model and volume backups
+optimusdb-models/
+optimusdb-data-backup*.tgz
+
+.env_*
+.env.*
+!.env.example

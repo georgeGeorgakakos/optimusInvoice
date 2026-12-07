@@ -58,6 +58,20 @@ _N_CTX         = int(os.environ.get("LLAMA_N_CTX",         "4096"))  # context w
 _N_THREADS     = int(os.environ.get("LLAMA_N_THREADS",     "10"))    # 10 of 12 cores
 _N_BATCH       = int(os.environ.get("LLAMA_N_BATCH",       "512"))
 _MAX_NEW_TOKENS = int(os.environ.get("GEMMA_MAX_NEW_TOKENS", "1024"))
+# Constrain the output with a JSON-schema grammar: no line breaks, no
+# indentation, no nulls (unknown keys are simply omitted). On a CPU the time per
+# invoice is dominated by generated tokens, so this is the main speed lever.
+# Set GEMMA_JSON_GRAMMAR=0 to compare without it.
+# Default OFF: on Gemma's ~262k-token vocabulary, grammar sampling in
+# llama-cpp-python costs more per token than the shorter output saves
+# (measured 2026-12-07: 1.1 tok/s overall with grammar vs ~7 tok/s without).
+_JSON_GRAMMAR   = os.environ.get("GEMMA_JSON_GRAMMAR", "0").strip().lower() not in ("0", "false", "no")
+# When the PDF has a text layer, send it with the image so the model COPIES
+# digits/names instead of reading them from pixels (ΑΦΜ, dates, street names).
+_TEXT_GROUNDING = os.environ.get("GEMMA_TEXT_GROUNDING", "1").strip().lower() not in ("0", "false", "no")
+_GROUNDING_MAX_CHARS = int(os.environ.get("GEMMA_GROUNDING_MAX_CHARS", "6000"))
+# Gemma 3 encodes one image as 256 soft tokens; keep a margin for the template.
+_IMAGE_TOKENS   = 300
 
 
 # ── Gemma 3 chat handler (embedded from llama-cpp-python PR #1989) ──────────
@@ -241,75 +255,58 @@ def load_gemma_vl_local() -> bool:
 # ── Prompt ──────────────────────────────────────────────────────────────────
 
 _INVOICE_PROMPT = """You are an expert invoice extraction system for Greek and European invoices.
-Examine the invoice image carefully and return a SINGLE JSON object with exactly the keys below.
-If a field is missing from the invoice, set it to null (do NOT invent values).
+Examine the invoice image carefully and return a SINGLE JSON object using the keys below.
 
-Required JSON structure:
+OUTPUT FORMAT (important — output length decides the speed on a CPU):
+- Write the JSON on ONE line: no indentation, no line breaks, no spaces after ':' or ','.
+- OMIT every key whose value would be null or is not printed on the invoice. Never write null.
+  Wherever the rules below say "set X to null", omit X instead. Do NOT invent values.
+- Write the keys in the order shown: header fields, then totals, then issuer, recipient, lineItems.
+
+Keys (descriptions show the expected value; LEAVE OUT any key you cannot see — never write null or "null"):
 {
-  "invoiceNumber":   "string or null",
-  "invoiceDate":     "YYYY-MM-DD or null",
+  "invoiceNumber":   "string",
+  "invoiceDate":     "YYYY-MM-DD",
   "documentType":    "invoice | credit_note | receipt | dispatch_note",
-  "orderNumber":     "string or null — see CRITICAL ORDER NUMBER RULE below",
+  "orderNumber":     "string — see CRITICAL ORDER NUMBER RULE below",
   "currency":        "EUR | USD | GBP | ...",
-  "paymentMethod":   "string or null (e.g. 'Card', 'Bank transfer', 'Cash')",
-
+  "paymentMethod":   "string (e.g. 'Card', 'Bank transfer', 'Web Banking')",
+  "totals": {"subtotal": 0.00, "vat": 0.00, "total": 0.00, "payable": 0.00},
+  "withholdingTax":  0.00,
   "issuer": {
-    "name":       "company legal name as printed",
-    "vatNumber":  "EU VAT number EXACTLY as printed on the invoice (e.g. starts with EL/BG/DE/IT/...) — null if the invoice does NOT show an EU VAT. NEVER fabricate.",
-    "taxId":      "non-EU tax/company identifier (e.g. Israeli 'Company no.', US EIN, UK CRN) — null if not shown",
+    "name":       "company or person legal name as printed",
+    "vatNumber":  "VAT / Α.Φ.Μ. EXACTLY as printed (no added prefix). NEVER fabricate.",
+    "taxId":      "non-EU tax/company identifier (Israeli 'Company no.', US EIN, UK CRN)",
     "address":    "street and number",
     "city":       "city",
     "postCode":   "postal code",
     "country":    "country name",
-    "registrationNumber": "GEMI/registry number or null",
-    "doy":        "tax office name or null"
+    "registrationNumber": "GEMI/registry number",
+    "doy":        "tax office (Δ.Ο.Υ.)",
+    "profession": "business activity (Greek 'Επάγγελμα')"
   },
-
   "recipient": {
     "name":          "LEGAL ENTITY NAME — see CRITICAL RULE below",
-    "contactPerson": "person name (e.g. an individual who signed the order, listed separately from the legal entity) if shown SEPARATELY from the company line — otherwise null. Do NOT copy this example label; extract the actual person name from THIS invoice.",
-    "vatNumber":     "EU VAT EXACTLY as printed or null. NEVER invent.",
-    "taxId":         "non-EU tax/company id or null",
+    "contactPerson": "a person listed SEPARATELY from the company line (extract from THIS invoice)",
+    "vatNumber":     "VAT / Α.Φ.Μ. EXACTLY as printed. NEVER invent.",
+    "taxId":         "non-EU tax/company id",
     "address":       "street and number",
     "city":          "city",
     "postCode":      "postal code",
     "country":       "country name"
   },
-
   "lineItems": [
-    {
-      "description":  "item or service description",
-      "supplierCode": "internal product code or null",
-      "quantity":     1.0,
-      "unit":         "pcs | hours | kg | null",
-      "unitPrice":    0.00,
-      "totalPrice":   0.00,
-      "vatRate":      "number (0, 6, 13, 24, 19, etc.) — or null if the invoice does NOT show a VAT rate for this line. NEVER guess 24.",
-      "discount1":    null
-    }
+    {"description": "item or service", "supplierCode": "product code", "quantity": 1.0, "unit": "pcs | hours | kg",
+     "unitPrice": 0.00, "totalPrice": 0.00, "vatRate": "number printed for the line (0, 6, 13, 24, 19 …); NEVER guess 24", "discount1": 0.00}
   ],
-
-  "totals": {
-    "subtotal":      0.00,
-    "vat":           0.00,
-    "total":         0.00,
-    "payable":       0.00
-  },
-  "withholdingTax": null,
-
-  "mark":                "myDATA MARK (15 digits) or null",
-  "uid":                 "myDATA UID (40 hex chars) or null",
-  "authenticationCode":  "myDATA auth code or null",
-  "provider":            "e-invoicing provider name or null",
-
-  "dispatchDate":   "YYYY-MM-DD or null (for combined dispatch documents)",
-  "vehicleNumber":  "vehicle plate or null",
-  "purpose":        "purpose of dispatch (sale / return / ...) or null"
+  "mark": "myDATA ΜΑΡΚ (15 digits)"
 }
+Only if printed: "uid" (myDATA UID, 40 hex), "authenticationCode", "provider" (e-invoicing provider);
+for dispatch documents "dispatchDate" (YYYY-MM-DD), "vehicleNumber", "purpose".
 
 Rules:
-- Output ONLY valid JSON. No markdown fences, no commentary, no preamble.
-- NEVER copy literal example values from this prompt (the schema text is INSTRUCTIONS, not data). If a field is not visible on the invoice, set it to null.
+- Output ONLY the JSON object on one line. No markdown fences, no commentary, no preamble.
+- NEVER copy literal example values from this prompt (the schema text is INSTRUCTIONS, not data). If a field is not visible on the invoice, leave its key out.
 
 - CRITICAL — TOTALS BOX: The authoritative subtotal, VAT amount, and final total are in the summary/calculation box, usually at the BOTTOM-RIGHT of the invoice. On Greek invoices this box is labelled with terms like "ΑΝΑΛΥΣΗ ΥΠΟΛΟΓΙΣΜΟΥ ΦΠΑ", "ΚΑΘΑΡΗ ΑΞΙΑ" (net/subtotal), "Φ.Π.Α." (VAT amount), "ΣΥΝΟΛΟ" / "ΤΕΛΙΚΗ ΑΞΙΑ" / "ΠΛΗΡΩΤΕΟ" (grand total / payable). Read totals.subtotal, totals.vat and totals.total/totals.payable from THIS box — NOT from the line-items area. The grand total (ΠΛΗΡΩΤΕΟ / ΤΕΛΙΚΗ ΑΞΙΑ) is the VAT-inclusive amount and is usually the largest number in the box.
 
@@ -342,6 +339,17 @@ Rules:
   If no corporate-suffix line exists in the block, use the most company-like line as recipient.name.
   CRITICAL: The placeholders above are illustrative only. You MUST extract the actual values you see on THIS invoice. Never copy placeholder text into the output.
 
+- GREEK myDATA INVOICES ("Τιμολόγιο Παροχής Υπηρεσιών" / "Τιμολόγιο Πώλησης"):
+  • invoiceNumber = "Σειρά" + "Α.Α." joined by a space (e.g. Σειρά "Α", Α.Α. "62" → "Α 62").
+    The 15-digit "ΜΑΡΚ" is NEVER the invoice number — it goes in mark.
+  • The top block (Επωνυμία / Α.Φ.Μ. / Επάγγελμα / Δ.Ο.Υ. / Διεύθυνση) is the ISSUER;
+    "Επάγγελμα" is issuer.profession, never its name. The "Στοιχεία Πελάτη" block is the RECIPIENT.
+  • Dates are DD/MM/YYYY (30/11/2026 → "2026-11-30").
+  • "Α.Φ.Μ." is a 9-digit Greek tax number: copy the digits EXACTLY (e.g. "121194734").
+    Do NOT add a "GR"/"EL" prefix that is not printed.
+  • lineItems[].totalPrice = the line's NET value before VAT: the "Αξία (€)" column,
+    NOT "Τελ. Αξία (€)" (which includes VAT). The sum of totalPrice must equal totals.subtotal.
+  • "Παρακρατούμενοι" → withholdingTax; "Πληρωτέο" → totals.payable (total − withholding).
 - ISSUER vs RECIPIENT: The ISSUER is the entity SENDING the invoice (typically top-left header — "From", logo, letterhead). The RECIPIENT is the entity RECEIVING the invoice (typically a "Bill To" / "To" / "Πελάτης" block). Never confuse them.
 
 - CRITICAL — ORDER NUMBER vs STREET ADDRESS:
@@ -362,6 +370,60 @@ Rules:
 
 
 # ── Inference ───────────────────────────────────────────────────────────────
+
+# ── Output schema for grammar-constrained decoding ──────────────────────────
+# Mirrors the keys of _INVOICE_PROMPT. No property is required and no type
+# admits null, so the model omits what it can't see instead of writing nulls,
+# and the grammar admits no newlines/indentation → far fewer output tokens.
+def _s():  return {"type": "string"}
+def _n():  return {"type": "number"}
+_PARTY_COMMON = {"name": _s(), "vatNumber": _s(), "taxId": _s(), "address": _s(),
+                 "city": _s(), "postCode": _s(), "country": _s()}
+_INVOICE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "invoiceNumber": _s(), "invoiceDate": _s(), "documentType": _s(), "orderNumber": _s(),
+        "currency": _s(), "paymentMethod": _s(),
+        "totals": {"type": "object", "properties": {
+            "subtotal": _n(), "vat": _n(), "total": _n(), "payable": _n()}},
+        "withholdingTax": _n(),
+        "issuer": {"type": "object", "properties": {**_PARTY_COMMON,
+            "registrationNumber": _s(), "doy": _s(), "profession": _s()}},
+        "recipient": {"type": "object", "properties": {**_PARTY_COMMON, "contactPerson": _s()}},
+        "lineItems": {"type": "array", "items": {"type": "object", "properties": {
+            "description": _s(), "supplierCode": _s(), "quantity": _n(), "unit": _s(),
+            "unitPrice": _n(), "totalPrice": _n(), "vatRate": _n(), "discount1": _n()}}},
+        "mark": _s(), "uid": _s(), "authenticationCode": _s(), "provider": _s(),
+        "dispatchDate": _s(), "vehicleNumber": _s(), "purpose": _s(),
+    },
+}
+
+
+def _grounding_block(reference_text: Optional[str]) -> str:
+    """The PDF's own text, for born-digital invoices. Empty for scans."""
+    if not (_TEXT_GROUNDING and reference_text):
+        return ""
+    t = reference_text.strip()
+    if len(t) < 80:                       # a scan with a stray text layer
+        return ""
+    if len(t) > _GROUNDING_MAX_CHARS:
+        head = int(_GROUNDING_MAX_CHARS * 0.6)
+        t = t[:head] + "\n...\n" + t[-(_GROUNDING_MAX_CHARS - head):]
+    return (
+        "\n\nEMBEDDED PDF TEXT — the exact characters printed on this invoice. "
+        "Copy every name, number, date, ΑΦΜ/VAT number and code CHARACTER-FOR-CHARACTER "
+        "from this text. Use the image only to see which value belongs to which label, "
+        "column or party. Never output a number or identifier that is not in this text.\n"
+        "<<<PDF_TEXT\n" + t + "\nPDF_TEXT>>>\n"
+    )
+
+
+def _prompt_tokens(text: str) -> int:
+    try:
+        return len(_MODEL.tokenize(text.encode("utf-8"), add_bos=True)) + _IMAGE_TOKENS + 32
+    except Exception:
+        return len(text) // 3 + _IMAGE_TOKENS + 32
+
 
 def extract_invoice_from_image(image, language: str = "el", reference_text: Optional[str] = None) -> Dict[str, Any]:
     """
@@ -398,28 +460,67 @@ def extract_invoice_from_image(image, language: str = "el", reference_text: Opti
     image_b64 = base64.b64encode(image_bytes).decode("ascii")
     data_url = f"data:image/png;base64,{image_b64}"
 
+    prompt_text = _INVOICE_PROMPT + _grounding_block(reference_text)
+    room = _N_CTX - _prompt_tokens(prompt_text)
+    max_tokens = max(128, min(_MAX_NEW_TOKENS, room))
+    if room < 384:
+        log.warning(f"[GemmaVL] Only {room} tokens left for the answer at n_ctx={_N_CTX} — raise LLAMA_N_CTX")
+
     log.info(
-        f"[GemmaVL] Inference start "
-        f"(image={len(image_bytes)} bytes, max_new_tokens={_MAX_NEW_TOKENS})"
+        f"[GemmaVL] Inference start (image={len(image_bytes)} bytes, max_new_tokens={max_tokens}, "
+        f"grounded={'yes' if prompt_text != _INVOICE_PROMPT else 'no'}, grammar={'on' if _JSON_GRAMMAR else 'off'})"
     )
 
-    try:
-        response = _MODEL.create_chat_completion(
-            messages=[
-                {
-                    "role": "user",
-                    "content": [
-                        {"type": "image_url", "image_url": {"url": data_url}},
-                        {"type": "text", "text": _INVOICE_PROMPT},
-                    ],
-                }
-            ],
-            max_tokens=_MAX_NEW_TOKENS,
-            temperature=0.0,
-        )
-    except Exception as e:
-        log.exception("[GemmaVL] Inference failed")
-        return {"text": "", "structured": {}, "elapsed": round(time.perf_counter() - t0, 2), "error": str(e)}
+    messages = [{
+        "role": "user",
+        "content": [
+            {"type": "image_url", "image_url": {"url": data_url}},
+            {"type": "text", "text": prompt_text},
+        ],
+    }]
+    def _run(use_grammar: bool):
+        """Stream the answer so the log can split image+prompt time from generation."""
+        kwargs = dict(messages=messages, max_tokens=max_tokens, temperature=0.0)
+        if use_grammar:
+            kwargs["response_format"] = {"type": "json_object", "schema": _INVOICE_SCHEMA}
+        t_call = time.perf_counter()
+        first = None
+        parts, n_chunks, finish = [], 0, None
+        for chunk in _MODEL.create_chat_completion(stream=True, **kwargs):
+            ch = (chunk.get("choices") or [{}])[0]
+            piece = (ch.get("delta") or {}).get("content")
+            if piece:
+                if first is None:
+                    first = time.perf_counter()
+                parts.append(piece)
+                n_chunks += 1
+            if ch.get("finish_reason"):
+                finish = ch["finish_reason"]
+        t_end = time.perf_counter()
+        ttft = (first or t_end) - t_call
+        gen = t_end - (first or t_end)
+        return {
+            "choices": [{"message": {"content": "".join(parts)}, "finish_reason": finish}],
+            "usage": {"prompt_tokens": None, "completion_tokens": n_chunks},
+            "_phases": {"prefill_s": round(ttft, 1), "generate_s": round(gen, 1),
+                        "gen_tok_s": round(n_chunks / gen, 2) if gen > 0 else None},
+        }
+
+    response = None
+    grammar_used = False
+    if _JSON_GRAMMAR:
+        try:
+            response = _run(True)
+            grammar_used = True
+        except Exception as e:
+            log.warning(f"[GemmaVL] JSON grammar not usable with this llama-cpp-python ({e}) — retrying without it")
+            response = None
+    if response is None:
+        try:
+            response = _run(False)
+        except Exception as e:
+            log.exception("[GemmaVL] Inference failed")
+            return {"text": "", "structured": {}, "elapsed": round(time.perf_counter() - t0, 2), "error": str(e)}
 
     raw_text = response["choices"][0]["message"]["content"]
     if raw_text is None:
@@ -427,9 +528,19 @@ def extract_invoice_from_image(image, language: str = "el", reference_text: Opti
     raw_text = raw_text.strip()
 
     elapsed = round(time.perf_counter() - t0, 2)
-    log.info(f"[GemmaVL] Inference done in {elapsed}s ({len(raw_text)} chars)")
+    usage = response.get("usage") or {}
+    out_tok = usage.get("completion_tokens")
+    finish = (response["choices"][0] or {}).get("finish_reason")
+    ph = response.get("_phases") or {}
+    log.info(
+        f"[GemmaVL] Inference done in {elapsed}s — image+prompt {ph.get('prefill_s')}s, "
+        f"generation {ph.get('generate_s')}s for {out_tok} tok ({ph.get('gen_tok_s')} tok/s), "
+        f"{len(raw_text)} chars, grammar={'on' if grammar_used else 'off'}, finish={finish}"
+    )
+    if finish == "length":
+        log.warning(f"[GemmaVL] Output hit max_tokens={max_tokens} — JSON was cut off; repair will keep complete fields")
 
-    structured = _safe_parse_json(raw_text)
+    structured = _drop_nullish(_safe_parse_json(raw_text))
 
     # ── Shared vision post-processing ─────────────────────────────────────────
     # The vision path bypasses semantic_extractor's _normalize_number /
@@ -450,12 +561,28 @@ def extract_invoice_from_image(image, language: str = "el", reference_text: Opti
         "text":       raw_text,
         "structured": structured,
         "elapsed":    elapsed,
+        "tokens":     {"output": out_tok, "grammar": grammar_used,
+                       "grounded": prompt_text != _INVOICE_PROMPT, **(response.get("_phases") or {})},
     }
 
 
 # ── JSON parsing helper ─────────────────────────────────────────────────────
 
 _FENCE_RE = re.compile(r"^```(?:json)?\s*|\s*```$", re.IGNORECASE | re.MULTILINE)
+
+_NULLISH = {"null", "none", "n/a", "na", "-", "—", "", "unknown"}
+
+
+def _drop_nullish(v):
+    """Turn "null"/"None"/"" strings (which a grammar can't forbid) into None, recursively."""
+    if isinstance(v, dict):
+        return {k: _drop_nullish(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_drop_nullish(x) for x in v]
+    if isinstance(v, str) and v.strip().strip('"\u201c\u201d').lower() in _NULLISH:
+        return None
+    return v
+
 
 def _safe_parse_json(raw: str) -> Dict[str, Any]:
     """
@@ -515,37 +642,12 @@ def _safe_parse_json(raw: str) -> Dict[str, Any]:
     return {}
 
 
-def _repair_truncated_json(text: str) -> Optional[str]:
-    """
-    Best-effort repair of a JSON object that was cut off before it finished
-    (model ran out of output tokens). Returns a parseable JSON string, or None
-    if no repair is possible.
-
-    Strategy (string-aware, single forward pass from the first '{'):
-      1. Walk the characters tracking string state (respecting \\ escapes) and
-         the stack of open '{' / '[' brackets.
-      2. If we end up INSIDE a string (odd number of unescaped quotes), close it.
-      3. Strip a dangling trailing comma or a half-written key/value tail
-         (e.g.  "total": 267.22,  →  drop the trailing comma;
-                "city": "ΛΑΡ      →  the open string is closed in step 2).
-      4. Append the closing brackets for every still-open '[' / '{', in reverse
-         order, so the structure becomes valid.
-    This is deliberately conservative — it only ever ADDS terminators and trims a
-    trailing fragment; it never reorders or invents field values.
-    """
-    if not text:
-        return None
-    start = text.find("{")
-    if start == -1:
-        return None
-    s = text[start:]
-
-    stack: list = []          # holds '{' and '[' in nesting order
+def _close_prefix(s: str) -> Optional[str]:
+    """Return `s` plus the closers its still-open strings/brackets need, or None."""
+    stack: list = []
     in_string = False
     escape = False
-    last_safe = 0             # index (exclusive) of the last structurally-complete point
-
-    for i, ch in enumerate(s):
+    for ch in s:
         if escape:
             escape = False
             continue
@@ -554,39 +656,70 @@ def _repair_truncated_json(text: str) -> Optional[str]:
             continue
         if ch == '"':
             in_string = not in_string
-            if not in_string:
-                last_safe = i + 1      # a string just closed — safe truncation point
             continue
         if in_string:
             continue
         if ch in "{[":
             stack.append(ch)
         elif ch in "}]":
-            if stack:
-                stack.pop()
-            last_safe = i + 1          # a value/container just closed — safe point
-        elif ch in "0123456789eE+-.":
-            last_safe = i + 1          # numbers are self-terminating — safe point
-        elif ch in "nultruefals":
-            # tail of a bare literal (null / true / false) — treat as safe-ish;
-            # the trailing-comma/colon trim below cleans up a half-written one.
-            last_safe = i + 1
-
-    # If the cut happened inside a string, close that string first.
+            if not stack:
+                return None
+            stack.pop()
     if in_string:
-        s = s + '"'
+        return None                       # never close a half-written string
+    body = re.sub(r"[\s,:]+$", "", s)
+    return body + "".join("}" if b == "{" else "]" for b in reversed(stack))
 
-    # Trim back to the last structurally-safe point if we're mid-token, then
-    # drop a dangling trailing comma / colon / whitespace so the appended
-    # closers attach to a complete value.
-    if not in_string and last_safe < len(s):
-        s = s[:last_safe]
-    s = re.sub(r"[\s,:]+$", "", s)
 
-    # Append the closers for everything still open, innermost first.
-    if not stack and not in_string:
-        # Nothing was open and we didn't fix a string — the earlier parses would
-        # have already succeeded, so there's nothing useful to repair.
+def _repair_truncated_json(text: str) -> Optional[str]:
+    """
+    Best-effort repair of a JSON object that was cut off before it finished
+    (model ran out of output tokens). Returns a parseable JSON string, or None.
+
+    Strategy: walk back from the end over the structural cut points (each ','
+    outside a string, and each '{' / '['), close the brackets that are still
+    open at that point, and return the first candidate that parses. This drops
+    only the trailing, incomplete field. The previous version closed an open
+    string in place, so output cut inside a KEY (e.g. ... "totals": {"subtotal)
+    became {"subtotal"} — invalid JSON — and the whole extraction was discarded.
+    It only ever trims a trailing fragment and adds terminators; it never
+    reorders or invents values.
+    """
+    if not text:
         return None
-    closers = "".join("}" if b == "{" else "]" for b in reversed(stack))
-    return s + closers
+    start = text.find("{")
+    if start == -1:
+        return None
+    s = text[start:].rstrip()
+    s = re.sub(r"\s*```\s*$", "", s)
+
+    # Cut points: indices where the prefix s[:k] ends on a structural boundary.
+    cuts: list = [len(s)]
+    in_string = False
+    escape = False
+    for k, ch in enumerate(s):
+        if escape:
+            escape = False
+            continue
+        if ch == "\\":
+            escape = True
+            continue
+        if ch == '"':
+            in_string = not in_string
+            continue
+        if in_string:
+            continue
+        if ch == ",":
+            cuts.append(k)          # drop the comma and everything after it
+        elif ch in "{[":
+            cuts.append(k + 1)      # keep the opener, close it empty
+    for k in sorted(set(cuts), reverse=True)[:400]:
+        cand = _close_prefix(s[:k])
+        if not cand:
+            continue
+        try:
+            if isinstance(json.loads(cand), dict):
+                return cand
+        except json.JSONDecodeError:
+            continue
+    return None
