@@ -12,6 +12,7 @@ import { serveStatic, setupVite } from "./vite";
 // lifecycle so work survives browser-close / navigation and batch is possible.
 import { startQueueWorker } from "../queueWorker";
 import { startLocationSync } from "../sharedInvoices";
+import { isDesktop } from "../desktop/addons";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -35,6 +36,9 @@ async function findAvailablePort(startPort: number = 3000): Promise<number> {
 async function startServer() {
   const app = express();
   const server = createServer(app);
+  // Inside the desktop app only its own window may talk to this server.
+  const desktop = isDesktop() ? await import("../desktop") : null;
+  desktop?.guardDesktop(app);
   // Configure body parser with larger size limit for file uploads
   app.use(express.json({ limit: "50mb" }));
   app.use(express.urlencoded({ limit: "50mb", extended: true }));
@@ -59,9 +63,9 @@ async function startServer() {
   }
 
   const preferredPort = parseInt(process.env.PORT || "3000");
-  const port = await findAvailablePort(preferredPort);
+  const port = desktop ? 0 : await findAvailablePort(preferredPort);   // 0 = any free port
 
-  if (port !== preferredPort) {
+  if (!desktop && port !== preferredPort) {
     console.log(`Port ${preferredPort} is busy, using port ${port} instead`);
   }
 
@@ -73,8 +77,12 @@ async function startServer() {
   server.keepAliveTimeout = 650000; // 650s keep-alive (slightly above VLM_TIMEOUT 600s)
   server.timeout = 0;               // disable legacy socket inactivity timeout
 
-  server.listen(port, () => {
-    console.log(`Server running on http://localhost:${port}/`);
+  await desktop?.startDesktop();
+  server.listen(port, desktop ? "127.0.0.1" : undefined, () => {
+    const address = server.address();
+    const actual = typeof address === "object" && address ? address.port : port;
+    console.log(`Server running on http://localhost:${actual}/`);
+    process.send?.({ ready: actual });
 
     // ── Start the background processing-queue worker ──────────────────────────
     // Kicked off AFTER listen() so the HTTP server is up first. The worker runs
@@ -92,4 +100,7 @@ async function startServer() {
   });
 }
 
-startServer().catch(console.error);
+startServer().catch(e => {
+  console.error(e);
+  if (isDesktop()) process.exit(1);   // the window then shows what went wrong
+});

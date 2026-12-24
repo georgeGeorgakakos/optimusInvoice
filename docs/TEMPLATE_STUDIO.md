@@ -189,3 +189,13 @@ pnpm test:optimusdb                                                             
 ```
 
 The Python tests generate their own Greek invoices, including the style of the timologio form. The model's answers in them are written by hand. How well Qwen2.5-3B understands your sentences has to be tried on a real installation.
+
+## The confirm button is grey
+
+| At the top it says | What to do |
+|---|---|
+| No lines found under the headings | Press **Place automatically**, or write "Find the table again" under the page. By hand: drag the dashed line between the headings and the first line, then the column edges |
+| Quantity × price does not give the net amount | A column has the wrong type, often the price before the discount |
+| The lines add up to …, which is not printed | A line is missing, or the net column stands over another amount |
+
+Also check **Supplier ΑΦΜ**. Your own ΑΦΜ is on every invoice you receive, and the page warns when it is chosen.

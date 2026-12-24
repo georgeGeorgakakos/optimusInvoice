@@ -351,11 +351,26 @@ def _heading_row(rows: List[List[dict]], first: int) -> Optional[int]:
     return best
 
 
-def suggest_layout(page) -> Dict[str, Any]:
-    """Find the columns of an unknown layout from the white space between them."""
-    rows = _rows(page)
+def _find_table(rows: List[List[dict]]) -> Tuple[List[List[dict]], Optional[int], int]:
+    """
+    (rows with numbers, index of the first, index of the end) of the lines.
+
+    An address with a street number, a postcode and a phone also has three numbers.
+    So the table is the block under the row with the most column headings, not the
+    first block with numbers.
+    """
+    names = [{gc._best_label(w["text"]) for w in r} - {None} for r in rows]
+    heads = [i for i, n in enumerate(names) if len(n) >= 3]
+    for head in sorted(heads, key=lambda i: (-len(names[i]), i)):
+        grid, first, stop = _table_rows(rows, head + 1)
+        if grid and _mid(rows[first]) - _mid(rows[head]) <= 90:
+            return grid, first, stop
+    return _table_rows(rows, 0)
+
+
+def _table_rows(rows: List[List[dict]], begin: int) -> Tuple[List[List[dict]], Optional[int], int]:
     grid, first, stop = [], None, len(rows)
-    for i, row in enumerate(rows):
+    for i, row in enumerate(rows[begin:], begin):
         nums = [w for w in row if gc.parse_number(w["text"]) is not None]
         text = any(re.search(r"[^\W\d_]{2,}", w["text"]) for w in row)
         if _is_stop(row):
@@ -366,6 +381,13 @@ def suggest_layout(page) -> Dict[str, Any]:
         elif (len(nums) >= 3 and text) or len(nums) >= 5:
             first = i if first is None else first
             grid.append(row)
+    return grid, first, stop
+
+
+def suggest_layout(page) -> Dict[str, Any]:
+    """Find the columns of an unknown layout from the white space between them."""
+    rows = _rows(page)
+    grid, first, stop = _find_table(rows)
     if not grid:
         return _default_layout()
 
@@ -419,6 +441,13 @@ def suggest_layout(page) -> Dict[str, Any]:
     edges.append(min(float(page.width), cols[-1][0][1] + 4))
     segs = [{"label": "ignore", "x0": edges[i] / page.width, "x1": edges[i + 1] / page.width}
             for i in range(k)]
+    # "ΤΙΜΗ / ΜΟΝ." on two lines: the upper words count for the name of the column too.
+    over = rows[head_at - 1] if head_at else []
+    if over and _mid(head) - _mid(over) <= 1.8 * _height(head) and all(gc.parse_number(w["text"]) is None for w in over):
+        for w in reversed(over):
+            i = _segment_of(w, segs, page.width)
+            if i is not None:
+                names[i] = f"{w['text']} {names[i]}".strip()
     known = [gc._best_label(n) if n else None for n in names]
     known = ["discount_amount" if l == "discount" and "€" in n else l for l, n in zip(known, names)]
 
@@ -431,6 +460,9 @@ def suggest_layout(page) -> Dict[str, Any]:
     numeric = [i for i in range(k)
                if sum(gc.parse_number(t[i]) is not None for t in texts) >= 0.8 * len(texts)]
 
+    # "ΤΙΜΗ ΜΟΝ." over amounts is the price of one unit, not the unit.
+    known = ["unit_price" if l == "unit" and i in numeric else l for i, l in enumerate(known)]
+
     # 1. The arithmetic names three columns: quantity × price = net. Where more
     #    than one trio fits (a line number of 1, say), the headings decide.
     best, hits, score = None, 0, 0.0
@@ -439,8 +471,10 @@ def suggest_layout(page) -> Dict[str, Any]:
             continue
         ok = sum(_reconcile(_numbers(t[a]), _numbers(t[b]), _numbers(t[c]))[1] for t in texts)
         agree = sum(known[i] == l for i, l in ((a, "quantity"), (b, "unit_price"), (c, "net_amount")))
-        if ok and ok + 0.1 * agree > score:
-            best, hits, score = (a, b, c), ok, ok + 0.1 * agree
+        # List price and price after discount can both fit: take the one nearer to the net.
+        points = ok + 0.1 * agree + 0.001 * b
+        if ok and points > score:
+            best, hits, score = (a, b, c), ok, points
     used = set()
 
     def put(i: int, label: str):
@@ -454,7 +488,7 @@ def suggest_layout(page) -> Dict[str, Any]:
     amounts = ("quantity", "unit_price", "net_amount", "discount", "discount_amount", "vat_percent")
     for i, label in enumerate(known):
         if segs[i]["label"] == "ignore" and label in LABELS and label not in used:
-            if label not in amounts or i in numeric:
+            if (i in numeric) if label in amounts else (label == "code" or i not in numeric):
                 put(i, label)
 
     # 3. Shape: the widest text column is the description, a short one the code.

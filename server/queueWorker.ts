@@ -150,7 +150,8 @@ async function processOne(workerLabel: string): Promise<boolean> {
             retryCount = Number((inv as any)?.retryCount ?? MAX_RETRIES);
         } catch { /* fall through to fail */ }
 
-        if (retryCount < MAX_RETRIES) {
+        // Without a model or a template, another try ends the same way.
+        if (retryCount < MAX_RETRIES && !/Add-ons|Template Studio/.test(message)) {
             // Re-queue for another attempt after a short backoff.
             log(`${workerLabel} invoice #${id} will retry (attempt ${retryCount}/${MAX_RETRIES}) in ${RETRY_BACKOFF_MS}ms`);
             if (RETRY_BACKOFF_MS > 0) {

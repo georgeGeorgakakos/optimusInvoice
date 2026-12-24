@@ -372,6 +372,7 @@ export default function Configuration() {
   const { data: savedSettings, isLoading: settingsLoading } =
       trpc.configuration.getSettings.useQuery();
   const saveSettingsMutation = trpc.configuration.saveSettings.useMutation();
+  const isDesktop = trpc.addons.info.useQuery().data?.desktop === true;
   const testMutation = trpc.softone.testConnection.useMutation();
 
   const [settings, setSettings] = useState<SettingsState>(defaultSettings);
@@ -756,7 +757,17 @@ export default function Configuration() {
             </div>
           </div>
 
-          {/* ═══════════ SECTION: VLM SERVICE ═══════════ */}
+          {isDesktop ? (
+              <div className="bg-white rounded-xl border border-slate-200 p-5 space-y-2">
+                <label className="text-sm font-semibold text-slate-800" htmlFor="engine">How new invoices are read</label>
+                <select id="engine" value={(settings as any).vlmEngine === "qwen35_local" ? "qwen35_local" : "auto"} onChange={e => update("vlmEngine", e.target.value)}
+                        className="block h-9 w-full max-w-md rounded-lg border border-slate-200 bg-white px-3 text-sm">
+                  <option value="auto">Automatic: without a model when the numbers prove the result</option>
+                  <option value="qwen35_local">Always from the page image, with the model (slow)</option>
+                </select>
+                <p className="text-xs text-slate-500">Models are downloaded in <a className="underline" href="/addons">Add-ons</a>.</p>
+              </div>
+          ) : (
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
             <SectionHeader
                 icon={Cpu}
@@ -807,6 +818,7 @@ export default function Configuration() {
               />
             </div>
           </div>
+          )}
 
           {/* ═══════════ SECTION 2: PDF EXTRACTION ═══════════ */}
           <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
@@ -868,7 +880,7 @@ export default function Configuration() {
                     onChange={v => update("autoProcessOnUpload", v)}
                     label="Auto-process invoice on upload"
                 />
-                <div className="flex items-start gap-3 pt-1 pb-1 px-3 rounded-lg border border-slate-100 bg-slate-50">
+                {!isDesktop && <div className="flex items-start gap-3 pt-1 pb-1 px-3 rounded-lg border border-slate-100 bg-slate-50">
                   <div className="flex-1">
                     <p className="text-xs font-semibold text-slate-700 mb-0.5">
                       Native text extraction (pdfplumber)
@@ -888,7 +900,7 @@ export default function Configuration() {
                         label=""
                     />
                   </div>
-                </div>
+                </div>}
               </div>
             </div>
           </div>

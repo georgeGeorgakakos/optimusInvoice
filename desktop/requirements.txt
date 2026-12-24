@@ -1,0 +1,9 @@
+# Python packages of the desktop app's reading service. No PyTorch, no OCR.
+fastapi==0.115.6
+uvicorn==0.34.0
+python-multipart==0.0.20
+httpx==0.28.1
+pdfplumber==0.11.4
+pypdfium2==4.30.0
+Pillow==11.0.0
+colorama==0.4.6

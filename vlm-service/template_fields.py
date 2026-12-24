@@ -669,7 +669,9 @@ def suggest_fields(pdf, layout: Dict[str, Any], known: Optional[Dict[str, Any]] 
         choose(key, head, LABELS[key])
 
     # Two parties: the customer's block starts at its title, or it is on the right.
-    title = next((v for v in head if _label_score(v[0], CUSTOMER_WORDS) > 0), None)
+    titles = [v for v in head if _label_score(v[0], CUSTOMER_WORDS) > 0]
+    # "ΣΤΟΙΧΕΙΑ ΠΕΛΑΤΗ" is a title, "ΚΩΔΙΚΟΣ ΠΕΛΑΤΗ: 3018" is a field.
+    title = next((v for v in titles if not re.search(r"\d|ΚΩΔ", gc._norm(v[0]))), titles[0] if titles else None)
     vats = []
     for v in head:
         n = parse_value("vat", v[0])
@@ -681,7 +683,12 @@ def suggest_fields(pdf, layout: Dict[str, Any], known: Optional[Dict[str, Any]] 
     except Exception:
         pass
     known_vat = lt.normalise_vat(str(known.get("supplier_vat") or ""))
-    supplier = next((v for n, v in vats if n == known_vat), None) or next((v for n, v in vats if n not in own), None)
+    # An earlier reading can have mixed up the two: what stands in the customer's block is not the supplier's.
+    outside = [(n, v) for n, v in vats if n not in own
+               and not (title and v[1]["y0"] >= title[1]["y0"] - 1           # the title can be centred over it
+                        and title[1]["x0"] - 150 <= v[1]["x0"] <= title[1]["x1"] + 150)]
+    pool = outside or vats
+    supplier = next((v for n, v in pool if n == known_vat), None) or next((v for n, v in pool if n not in own), None)
     customer = next((v for n, v in vats if supplier is None or v is not supplier and n != parse_value("vat", supplier[0])), None)
 
     def tight(v):       # the value without its label, when both were printed as one
@@ -836,6 +843,15 @@ def assist_schema(n_blocks: int, n_columns: int) -> Dict[str, Any]:
 def assist(pdf, template: Dict[str, Any], instruction: str, ask) -> Dict[str, Any]:
     """`ask(system, prompt, schema)` returns the model's text. The answer is only
     used where the chosen text really has the kind of value that the field needs."""
+    # No sentence can help while the columns stand in the wrong place. Find the table first, without a model.
+    placed: List[str] = []
+    if not lt.read_with_template(pdf, template)["items"]:
+        found = lt.suggest_layout(pdf.pages[0])
+        if found["detected"] and lt.read_with_template(pdf, found)["items"]:
+            template = {**template, "segments": found["segments"], "top": found["top"]}
+            if not template.get("fields"):
+                template["fields"] = suggest_fields(pdf, template)
+            placed = ["Table: found, and the columns placed on it"]
     pages = pdf.pages[:lt.MAX_PAGES]
     blocks = [{**b, "end": False} for b in page_blocks(pages[0])]
     if len(pages) > 1:
@@ -850,16 +866,22 @@ def assist(pdf, template: Dict[str, Any], instruction: str, ask) -> Dict[str, An
         if i is not None:
             heads[i] = f"{heads[i]} {w['text']}".strip()
     n = min(len(segments), 26)
-    raw = ask(ASSIST_SYSTEM, assist_prompt(instruction, blocks, [h or "(no heading)" for h in heads[:n]]),
-              assist_schema(len(blocks), n))
+    try:
+        raw = ask(ASSIST_SYSTEM, assist_prompt(instruction, blocks, [h or "(no heading)" for h in heads[:n]]),
+                  assist_schema(len(blocks), n))
+    except RuntimeError as exc:
+        if not placed:
+            raise
+        return {"changes": placed, "refused": [f"The rest of the sentence was not used: {exc}"],
+                "fields": template["fields"], "segments": segments, "top": template["top"]}
     try:
         answer = json.loads(raw[raw.index("{"):raw.rindex("}") + 1])
     except ValueError:
-        return {"changes": [], "refused": ["The model's answer could not be read"], "fields": template["fields"],
-                "segments": segments}
+        return {"changes": placed, "refused": ["The model's answer could not be read"], "fields": template["fields"],
+                "segments": segments, "top": template["top"]}
 
     fields = {f["key"]: f for f in template.get("fields") or []}
-    changes, refused = [], []
+    changes, refused = list(placed), []
     for key, at in (answer.get("fields") or {}).items():
         if key not in FIELDS:
             continue
@@ -885,4 +907,5 @@ def assist(pdf, template: Dict[str, Any], instruction: str, ask) -> Dict[str, An
                     s["label"] = "ignore"
             segments[i]["label"] = label
             changes.append(f"Column “{heads[i] or letter}”: {label.replace('_', ' ')}")
-    return {"changes": changes, "refused": refused, "fields": list(fields.values()), "segments": segments}
+    return {"changes": changes, "refused": refused, "fields": list(fields.values()), "segments": segments,
+            "top": template["top"]}

@@ -1127,6 +1127,16 @@ export async function requeueInvoice(invoiceId: number, reset = false) {
         .where(eq(invoices.id, invoiceId));
 }
 
+/** Desktop app: reads the invoices again that failed because no model was installed. */
+export async function requeueForAddon(): Promise<number> {
+    const db = await getDb();
+    if (!db) return 0;
+    const failed = await db.select({ id: invoices.id }).from(invoices)
+        .where(and(eq(invoices.status, "failed"), sql`${invoices.errorMessage} LIKE ${"%Add-ons%"}`));
+    for (const { id } of failed) await requeueInvoice(id, true);
+    return failed.length;
+}
+
 /**
  * Re-queue an invoice WITHOUT counting a retry (used for transient "VLM warming
  * up" defers). Two differences from requeueInvoice:

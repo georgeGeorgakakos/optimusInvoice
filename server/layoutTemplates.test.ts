@@ -39,7 +39,7 @@ beforeAll(async () => {
                 "/layout/inspect": { digital: true, pages: 1, sheets: [], vats: [VAT], layout: { ...layout, fields: [], detected: true } },
                 "/layout/read": { ...read, headings: layout.headings, captured: fields },
                 "/layout/try": { ...read, vats: [VAT] },
-                "/layout/assist": { changes: [instruction], refused: [], fields, segments: layout.segments, seconds: 1 },
+                "/layout/assist": { changes: [instruction], refused: [], top: 0.3, fields, segments: layout.segments, seconds: 1 },
             };
             res.statusCode = instruction === "busy" ? 503 : 200;
             res.setHeader("Content-Type", "application/json");

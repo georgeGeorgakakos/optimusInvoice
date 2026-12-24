@@ -1035,7 +1035,9 @@ export default function InvoiceDetail() {
                       {extractedData._layout_template.auto
                           ? extractedData._layout_template.direct
                               ? `Read from the PDF in ${extractedData._layout_template.seconds} s, no model`
-                              : "Read from the PDF, header by the model"
+                              : extractedData._vlm_extraction_method === "auto_layout_partial"
+                                  ? "Amounts proven. Check the number, the date and the names"
+                                  : "Read from the PDF, header by the model"
                           : extractedData._layout_template.direct
                               ? `Read by template in ${extractedData._layout_template.seconds} s, no model`
                               : "Lines read by template"}

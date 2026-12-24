@@ -52,7 +52,7 @@ import { CommandPalette } from "./CommandPalette";
 import { ShortcutsHelp } from "./ShortcutsHelp";
 import { useKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { Kbd } from "@/components/ui/kbd";
-import { Search } from "lucide-react";
+import { Puzzle, Search } from "lucide-react";
 
 const menuItems = [
   { icon: LayoutDashboard, label: "Dashboard",       path: "/dashboard" },
@@ -68,6 +68,7 @@ const menuItems = [
   { icon: Columns3,        label: "Template Studio", path: "/templates" },
   { icon: Brain,           label: "Learned Rules",   path: "/rules" },
   { icon: Database,        label: "Knowledge Base",  path: "/knowledge-base" },
+  { icon: Puzzle,          label: "Add-ons",         path: "/addons" },   // desktop app only
   { icon: Settings,        label: "Configuration",   path: "/configuration" },
   { icon: Building2,       label: "Corporate Details",  path: "/settings/client-profile" },
 ];
@@ -184,6 +185,7 @@ function DashboardLayoutContent({
       (Number((queueData?.counts as any)?.queued) || 0) +
       (Number((queueData?.counts as any)?.processing) || 0);
 
+  const isDesktop = trpc.addons.info.useQuery(undefined, { staleTime: Infinity }).data?.desktop === true;
   const activeMenuItem = menuItems.find(item => {
     if (item.path === "/dashboard") return location === "/dashboard";
     if (item.path === "/invoices/upload")
@@ -290,7 +292,7 @@ function DashboardLayoutContent({
 
             <SidebarContent className="gap-0 px-2 pt-2">
               <SidebarMenu>
-                {menuItems.map(item => {
+                {(isDesktop ? menuItems : menuItems.filter(i => i.path !== "/addons")).map(item => {
                   const isActive = (() => {
                     if (item.path === "/dashboard")
                       return location === "/dashboard";

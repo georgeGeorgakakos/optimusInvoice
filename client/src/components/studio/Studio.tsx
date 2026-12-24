@@ -19,6 +19,7 @@ import {
 import { useDraft } from "./useDraft";
 
 const EXAMPLES = [
+    "Find the table again",
     "Το σύνολο που θέλω είναι το πληρωτέο",
     "The discount column is in euros",
     "Remove the payment method",
@@ -183,7 +184,7 @@ export default function Studio({ invoiceId }: { invoiceId: number }) {
     const [prompt, setPrompt] = useState("");
     const assist = trpc.layoutTemplates.assist.useMutation({
         onSuccess: r => {
-            if (r.changes.length) set(d => toDraft({ ...d, segments: r.segments, fields: r.fields }));
+            if (r.changes.length) set(d => toDraft({ ...d, segments: r.segments, fields: r.fields, top: r.top }));
         },
     });
     const ask = () => prompt.trim().length >= 3 && !assist.isPending && assist.mutate({ invoiceId, ...draft, instruction: prompt.trim() });
@@ -545,6 +546,11 @@ export default function Studio({ invoiceId }: { invoiceId: number }) {
                                 {saved?.status === "active" ? "Template active" : saved?.status === "paused" ? "Template paused" : `${saved?.confirmations ?? 0} of ${doc.required} invoices confirmed`}
                             </p>
                         </div>
+                        {vat && vat === doc.customerVat && (
+                            <p role="alert" className="rounded-lg bg-amber-50 p-3 text-sm text-amber-950">
+                                {vat} looks like the customer's ΑΦΜ. Choose the ΑΦΜ of the company that issued the invoice.
+                            </p>
+                        )}
                         <Button className="h-11 w-full font-semibold" disabled={!canSave} onClick={() => save(false)}>
                             {confirm.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
                             {enough ? "Save and use it" : counted.size > 1 && tried && ticked.size ? `Confirm ${ticked.size + 1} invoices` : "Confirm this invoice"}
@@ -554,7 +560,12 @@ export default function Studio({ invoiceId }: { invoiceId: number }) {
                                 <Zap className="h-4 w-4" /> Use it from the next invoice
                             </Button>
                         )}
-                        {trusted && !!vat && !name.trim() && <p className="text-xs text-amber-800">Type the supplier name to save.</p>}
+                        {!canSave && !checking && !confirm.isPending && (
+                            <p className="text-sm text-amber-900" data-testid="why-not">
+                                {!trusted ? "To confirm, first solve what is listed at the top. Press “Place automatically”, or move the columns and the dashed line until each column stands over its values."
+                                    : !vat ? "To confirm, choose the supplier's ΑΦΜ." : "To confirm, fill in the supplier name."}
+                            </p>
+                        )}
                     </div>
                 </aside>
             </div>

@@ -51,6 +51,7 @@ OptimusInvoice removes manual data entry for supplier invoices going into an ERP
 * **Reads anything.** Every digital PDF is read from its text layer, and a text model maps the unclear ones. Scanned documents go through **MinerU**, **Surya OCR** or **PaddleOCR PP-StructureV3**. Hard layouts can be sent to one of four local **vision-language models** (Qwen2.5-VL, Gemma 3, Qwen3-VL, Qwen3.5).
 * **Understands Greek invoices.** myDATA / ΑΑΔΕ headers (MARK, UID, authentication code, provider), ΑΦΜ / ΔΟΥ / ΓΕΜΗ, Greek number formats (`1.234,56`), the combined *Τιμολόγιο Πώλησης – Δελτίο Αποστολής*, credit notes, CMRs and dispatch notes.
 * **Checks its own work.** The invoice's arithmetic (qty × price, Σ lines, VAT, totals) is used to repair, validate and score every extraction. Vision results are flagged for review and never silently "fixed".
+* **Runs as a desktop app.** One installer for Windows and one for Linux, without Docker. Models are downloaded inside the app when someone needs them ([docs/DESKTOP.md](docs/DESKTOP.md)).
 * **Learns supplier codes.** You keep your ERP product list in the app (edit, import and export Excel or CSV). Choose a product for an invoice line once, and the next invoice of that supplier uses it. After three choices with the same pattern the app learns a rule ([§10](#10-product-matching--rule-learning)).
 * **Shares approved invoices between locations.** Each location runs its own app and OptimusDB node, and sees what the others approved, with a warning before the same invoice is approved twice ([§2.6](#26-sharing-approved-invoices-between-locations)).
 * **Stores everything in OptimusDB.** Invoices, the processing queue, mappings, rules and settings live in the SQLite knowledge base of an **OptimusDB** node, our decentralised data store from the Swarmchestrate project ([details](docs/DATABASE_BACKENDS.md)).
@@ -690,6 +691,7 @@ Each deployment serves **one receiving client** (the operator, e.g. METRO or Fer
 | `/extractions` | Extractions | Browse / view / delete archived JSON by date and client |
 | `/knowledge-base` | Knowledge Base | What each supplier calls your products, rules, suppliers, Excel export and import |
 | `/rules` | Learned Rules | Learned rules with their examples, on / off, delete, add and try a rule |
+| `/addons` | Add-ons | Models for the desktop app: download, pause, delete, add from a file |
 | `/erp-model` | ERP Products | Product list with edit, import and export; waiting lines; matching settings |
 | `/configuration` | Configuration | ERP connector, **guided engine picker + advanced comparison table**, VLM status grid + preload, native text, ML thresholds |
 | `/settings/client-profile` | Client Profile | Tenant profile editor + ΓΕΜΗ lookup |
@@ -714,6 +716,7 @@ All endpoints are tRPC procedures under `/api/trpc`. Types flow end-to-end, so T
 | `products` | `search`, `match`, `confirmMatch` |
 | `rules` | `list`, `tryOut`, `add`, `setStatus` |
 | `knowledgeBase` | `mappings`, `addMapping`, `updateMapping`, `deleteMapping`, `importMappings`, `suppliers`, `stats` |
+| `addons` | `info`, `list`, `download`, `pause`, `remove`, `importFile` (desktop app) |
 | `erpModel` | `list`, `all`, `categories`, `stats`, `add`, `update`, `bulkUpdate`, `remove`, `planImport`, `import`, `addDefault`, `removeDefault`, `waiting`, `matchWaiting`, `settings` |
 | `softone` | `testConnection`, `getProducts`, `findProduct`, `getSuppliers`, `findSupplier`, `createInvoice` |
 | `approvals` | `pending`, `byInvoice`, `submit`, `decide`, `history`, `exportApproved`, `pendingCount`, `autoRejectDuplicate` |
@@ -758,6 +761,7 @@ optimusInvoice/
 │   ├── softoneClient.ts       SoftOne ERP client
 │   ├── layoutTemplateRouter.ts · layoutTemplateDb.ts   ★ Template Studio API and storage
 │   ├── productMatching.ts · matchingDb.ts · productListDb.ts · productRouters.ts · defaultProducts.ts   ★ product list, matching, learning
+│   ├── desktop/               ★ built-in database, model downloads, model gateway
 │   ├── sharedInvoices.ts · locationsRouter.ts          ★ approved invoices shared between locations
 │   └── python/                ★ SOURCE OF TRUTH for every service's Python
 │       ├── vlm_service.py              → copied to vlm-service/app.py
@@ -769,6 +773,7 @@ optimusInvoice/
 │       ├── ensemble_extractor.py · geometric_columns.py · arithmetic_validator.py · supplier_layout_profiles.py
 │       ├── invoice_extractor_advanced.py · document_classifier.py · credit_note/cmr/dispatch_extractor.py
 │       └── softone_api_client.py · ml_product_matcher_v2.py, rule_learning_engine.py (old demos, not used)
+├── desktop/                   ★ Windows and Linux app: window, build script, package check
 ├── vlm-service/  gemma-vl-service/  mineru-service/  paddle-ocr-service/   build contexts (Dockerfile + staged .py)
 ├── Dockerfile.app · Dockerfile.qwen_vl · Dockerfile.gemma_vl · Dockerfile.mineru · Dockerfile.vlm (CUDA)
 ├── docker-compose.yml · docker-compose.prod.yml · docker-compose.GPU.yml · docker-compose.locations.yml   (+ dated snapshots)
@@ -854,7 +859,7 @@ Build locally, then `docker save` the images (`optimus-app`, `vlm-service`, `gem
 
 ### Desktop app
 
-`pnpm electron:build:win` (or `:mac`, `:linux`) writes to `dist-electron/`. See [BUILD_OUTPUT.md](docs/BUILD_OUTPUT.md).
+`node desktop/build.mjs` makes the Windows installer or the Linux packages. See [docs/DESKTOP.md](docs/DESKTOP.md). The old `electron:*` scripts do not work: the start file fails, and Python, the database and the models were never included.
 
 ---
 
@@ -986,6 +991,7 @@ Found while reviewing the 2026-10-24 snapshot; updated 2026-12-24. 🔴 = wrong 
 | 🟡 18 | The compose files mounted the PDF volume at `/app/uploads`, but the app writes to `/app/data/uploads` | Every rebuild of the app container **deletes the uploaded PDFs** | Run `Keep-Pdfs.ps1` once before the next rebuild, and with `-Restore` after it. It saves the PDFs and corrects the compose files |
 | 🔴 19 | An OptimusDB node runs any SQL that a connected peer sends (`/sqldml/1.0.0`), with no check in that handler, and there is no private network key | A peer could read or change users and invoices | Fix in the OptimusDB repo before connecting real sites. Until then, only trusted nodes on one machine or a VPN |
 | 🟡 20 | Without OAuth, the clerk's name on an approval is typed in | It is not verified | Set up OAuth, or add accounts for clerks |
+| 🔴 21 | **Qwen2.5-3B has a research licence** (Qwen Research, non-commercial). It is the default text model of the Docker version | Not allowed in a product for customers | Use an Apache 2.0 model, such as Qwen3.5-4B, or ask Alibaba Cloud for a licence. The desktop app already offers Qwen3.5-4B first |
 | 🟡 15 | The OptimusDB image ships an empty TinyLlama GGUF and keeps its IPFS repo outside `/root/.cache/optimusdb` | Fresh installs crash-loop TinyLlama; recreating the container hangs the node | Worked around in compose (§6.2). Fix in the OptimusDB repo: put the repo under the data volume (or declare `VOLUME /root/swarmkbIpfs`) and bake in or drop the model |
 | ⚪ 16 | `deploySolutionLocal.ps1` still starts MySQL | Host-side dev doesn't use OptimusDB | Point it at the `optimusdb` service |
 | ⚪ 13 | `drizzle/` (schema + migrations) is excluded from the lean ZIP | Schema can't be reviewed from the snapshot | Include `drizzle/*.ts` in the lean package |

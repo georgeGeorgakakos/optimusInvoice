@@ -27,7 +27,10 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 
 import httpx
-import torch
+try:
+    import torch
+except ImportError:      # desktop app: no PyTorch, so no Surya
+    torch = None
 from fastapi import FastAPI, HTTPException, UploadFile, File, Form, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
@@ -45,12 +48,13 @@ from layout_template import apply_templates             # reads line items with 
 # --------------------------- logging ----------------------------------------
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 log = logging.getLogger("vlm_service")
+logging.getLogger("httpx").setLevel(logging.WARNING)     # one line per request, and nothing in it
 
 # --------------------------- config -----------------------------------------
 VLLM_BASE_URL         = os.getenv("VLLM_BASE_URL",   "http://localhost:8200")
 OLMOCR_MODEL          = os.getenv("OLMOCR_MODEL",     "allenai/olmOCR-2-7B-1025")
 QWEN_VL_MODEL         = os.getenv("QWEN_VL_MODEL",    "Qwen/Qwen2.5-VL-7B-Instruct")   # or -3B
-DEVICE                = "cuda" if torch.cuda.is_available() else "cpu"
+DEVICE                = "cuda" if torch and torch.cuda.is_available() else "cpu"
 MAX_PAGES             = int(os.getenv("MAX_PAGES", "10"))
 SEMANTIC_ENABLED      = os.getenv("SEMANTIC_ENABLED", "1") == "1"
 SEMANTIC_MODEL        = os.getenv("SEMANTIC_MODEL", "qwen2.5:3b")  # set to "0" to disable LLM extraction
@@ -74,6 +78,13 @@ _models: Dict[str, Any] = {}
 # CPU + transient double memory). Double-checked locking around `_models`.
 _surya_load_lock = threading.Lock()
 
+
+# The desktop app: text of the PDF, templates and a downloadable model. Nothing else.
+LIGHT = torch is None
+SCAN_NEEDS_MODEL  = "This PDF is a scan. Reading it needs a model. Open Add-ons to download one, and the invoice is read again by itself."
+TEXT_NEEDS_MODEL  = "The layout of this invoice is not clear enough to read without a model. Show it once in Template Studio, or open Add-ons to download a model."
+
+MODEL_FAILED      = "The model could not read this invoice. Show its layout once in Template Studio, and it is read without the model."
 
 # Read clear digital invoices without a model (Auto engine). 0 = always use the model.
 AUTO_READ = os.getenv("AUTO_READ", "1") == "1"
@@ -236,7 +247,8 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(_preload_qwen_vl_local())
 
     # 3. Pre-load semantic LLM in the background so it's ready for the first invoice
-    if SEMANTIC_ENABLED:
+    # In the desktop app a model starts when it is needed (server/desktop/modelGateway.ts).
+    if SEMANTIC_ENABLED and not LIGHT:
         async def _preload_llm():
             try:
                 _ext = get_extractor()
@@ -720,11 +732,18 @@ async def health():
     return {
         "status":        "ok",
         "device":        DEVICE,
-        "loaded_models": list(_models.keys()) + ["qwen_vl_local", "gemma_vl_local", "qwen3vl_local", "qwen35_local", "mineru", "paddle_ocr"],
+        "loaded_models": [m for m, ok in (("text", semantic_status.startswith("loaded")),) if ok] if LIGHT else list(_models.keys()) + ["qwen_vl_local", "gemma_vl_local", "qwen3vl_local", "qwen35_local", "mineru", "paddle_ocr"],
         "vllm_url":      VLLM_BASE_URL,
         "semantic_llm":  semantic_status,
         "semantic_model": SEMANTIC_MODEL if SEMANTIC_ENABLED else None,
     }
+
+
+@app.post("/prepare")
+def prepare():
+    """Desktop app, after a model was installed: read the fixed instructions once and save them."""
+    get_extractor().warm_up_soon()
+    return {"ok": True}
 
 
 @app.post("/ocr", response_model=OcrResult)
@@ -805,6 +824,29 @@ async def extract_pdf(
         return await _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_text, layout_templates)
 
 
+def _not_read(problem: str) -> Dict[str, Any]:
+    """The message is shown to the user as it is."""
+    return {"ocr_text": "", "engines_used": [], "extraction_method": "none", "elapsed_seconds": 0,
+            "total_pages": None, "error": problem, "problem": problem}
+
+
+def _partly_read(auto: Dict[str, Any], t0: float) -> Dict[str, Any]:
+    """Lines and amounts are proven, the header is only a proposal (desktop app)."""
+    seconds = round(time.perf_counter() - t0, 2)
+    auto["info"]["seconds"] = seconds
+    return {
+        "ocr_text":          auto["text"],
+        "engines_used":      ["pdf_layout"],
+        "extraction_method": "auto_layout_partial",
+        "reasoning":         "The lines and amounts add up. The number, the date or the names were not clearly labelled. Check them.",
+        "elapsed_seconds":   seconds,
+        "total_pages":       None,
+        "error":             None,
+        "invoice":           {**auto["invoice"], "confidence": 60, "_extraction_method": "auto_layout_partial"},
+        "layout_template":   auto["info"],
+    }
+
+
 async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_text, layout_templates=""):
     import tempfile, os
     t0        = time.perf_counter()
@@ -844,6 +886,7 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
 
     # --- Clear digital invoices: no template needed either ---
     # Only for the Auto engine: whoever picks a model by name gets that model.
+    auto: Optional[Dict[str, Any]] = None
     if engine == "auto" and AUTO_READ and extract_invoice.lower() in ("1", "true", "yes"):
         loop = asyncio.get_event_loop()
         auto = await loop.run_in_executor(None, read_auto, pdf_bytes)
@@ -871,6 +914,24 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
                 "invoice":           invoice,
                 "layout_template":   auto["info"],
             }
+
+    if LIGHT:
+        import qwen35_engine
+        loop     = asyncio.get_event_loop()
+        digital  = len(_extract_native_text(pdf_bytes).strip()) > 50
+        has_eyes = await loop.run_in_executor(None, qwen35_engine.health)
+        problem  = None
+        if used_engine != "qwen35_local" or not has_eyes:
+            used_engine = "surya" if digital else "qwen35_local"
+        if used_engine == "qwen35_local" and not has_eyes:
+            problem = SCAN_NEEDS_MODEL
+        elif used_engine == "surya" and not get_extractor().is_available():
+            # Nothing is guessed: either the amounts are proven, or a person or a model has to help.
+            if engine == "auto" and AUTO_READ and auto:
+                return _partly_read(auto, t0)
+            problem = TEXT_NEEDS_MODEL
+        if problem:
+            return _not_read(problem)
 
     # --- Surya path (default) ---
     if used_engine in ("surya", "auto"):
@@ -1280,6 +1341,8 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
                 )
                 method = result["invoice"].get("_extraction_method", "unknown")
                 log.info(f"extract-pdf: semantic extraction method={method}")
+                if LIGHT and method == "regex_fallback":     # guesses are worse than no answer
+                    return _partly_read(auto, t0) if auto else _not_read(MODEL_FAILED)
             else:
                 result["invoice"] = parse_invoice_fields(ocr_text)
 

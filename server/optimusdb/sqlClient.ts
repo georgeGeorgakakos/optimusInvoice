@@ -31,6 +31,7 @@
  * so reads must start with SELECT and everything else is sent as a write.
  */
 
+import { runLocalSql } from "../desktop/localSql";
 import type { OptimusDbSqlConfig } from "./config";
 
 export class OptimusDbError extends Error {
@@ -138,6 +139,13 @@ export class OptimusDbSqlClient {
 
     private async post(sql: string, retrySafe: boolean): Promise<unknown> {
         if (this.cfg.logSql) console.log(`[OptimusDB SQL] ${sql.length > 600 ? sql.slice(0, 600) + "…" : sql}`);
+        if (this.cfg.url.startsWith("local:")) {        // desktop app: one SQLite file
+            try {
+                return runLocalSql(this.cfg.url, sql);
+            } catch (e: any) {
+                throw new OptimusDbError(`${e?.message ?? e}  ⟵  ${sql.slice(0, 300)}`, sql);
+            }
+        }
         const headers: Record<string, string> = { "Content-Type": "application/json" };
         if (this.cfg.token) headers.Authorization = `Bearer ${this.cfg.token}`;
         const body = JSON.stringify({ method: { cmd: "sqldml", argcnt: 1 }, sqldml: sql });

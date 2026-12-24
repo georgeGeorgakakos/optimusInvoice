@@ -1,0 +1,15 @@
+{
+  "name": "optimus-invoice-desktop",
+  "productName": "OptimusInvoice",
+  "version": "1.0.1",
+  "description": "Reads supplier invoices and matches them to your ERP products",
+  "author": { "name": "George Georgakakos", "email": "george.georgakakos@gmail.com" },
+  "license": "MIT",
+  "homepage": "https://github.com/georgeGeorgakakos/optimusInvoice",
+  "private": true,
+  "main": "main.cjs",
+  "devDependencies": {
+    "electron": "39.2.7",
+    "electron-builder": "26.4.0"
+  }
+}

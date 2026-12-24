@@ -259,3 +259,20 @@ def test_unclear_header_needs_one_short_question():
 def test_answers_that_are_not_on_the_invoice_are_refused(wrong):
     assert tf.ask_header(_unlabelled(), lambda *a: json.dumps({**GOOD, **wrong})) is None
     assert tf.ask_header(_unlabelled(), lambda *a: "no idea") is None
+
+
+def test_a_sentence_also_finds_a_misplaced_table():
+    """The columns stand in the wrong place and no model is there: the table is still found."""
+    from test_layout_template import PRODUCTS, invoice
+    data, truth = invoice(PRODUCTS[:4])
+    wrong = {"segments": [{"label": l, "x0": a, "x1": b} for l, a, b in (
+        ("description", .1, .2), ("quantity", .2, .3), ("unit_price", .3, .35), ("net_amount", .35, .4))], "top": .9, "fields": []}
+
+    def ask(*_):
+        raise RuntimeError("no model")
+    import io
+    import pdfplumber
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        got = tf.assist(pdf, wrong, "Find the table", ask)
+        assert "columns placed" in got["changes"][0] and "no model" in got["refused"][0]
+        assert len(tf.lt.read_with_template(pdf, got)["items"]) == len(truth)

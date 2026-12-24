@@ -163,6 +163,27 @@ def test_layout_problems():
     assert lt.layout_problems({"segments": ok[:3] + [seg("net_amount", .7, 1)]})
 
 
+def test_address_with_three_numbers_is_not_the_table():
+    """Kotsovolos: street, postcode and ΑΦΜ in one row, then "ΣΥΝΟΛΟ" above the table."""
+    from reportlab.pdfgen import canvas
+    data, truth = invoice(PRODUCTS[:4])
+    from pypdf import PdfReader, PdfWriter
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, pagesize=(595, 842))
+    c.setFont("Helvetica", 6)
+    c.drawString(300, 800, "Street 90 TK 141 21 tel 2102899999 no 3759")
+    c.drawString(300, 790, "TOTAL 349.99")
+    c.save()
+    page = PdfReader(io.BytesIO(data)).pages[0]
+    page.merge_page(PdfReader(io.BytesIO(buf.getvalue())).pages[0])
+    out, w = io.BytesIO(), PdfWriter()
+    w.add_page(page)
+    w.write(out)
+    template = learn(out.getvalue())
+    assert template["detected"]
+    assert got(read(out.getvalue(), template)) == truth
+
+
 def test_find_vats():
     assert lt.find_vats(f"ΑΦΜ {SUPPLIER} EL{CLIENT} DE123456789 τηλ 2101234567 123456789") == [
         SUPPLIER, CLIENT, "DE123456789"]

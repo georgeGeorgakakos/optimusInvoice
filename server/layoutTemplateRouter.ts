@@ -44,6 +44,9 @@ interface InspectResponse {
     /** The first page and, when there are more, the last one. */
     sheets: Sheet[];
     vats: string[];
+    /** Where the two ΑΦΜ stand on the page decides who is who. */
+    supplier_vat?: string | null;
+    customer_vat?: string | null;
     layout: { segments: LayoutSegment[]; top: number; detected: boolean; fields: LayoutField[] };
 }
 
@@ -89,6 +92,7 @@ interface PreviewResponse extends ReadResponse {
 }
 
 interface AssistResponse {
+    top: number;
     changes: string[];
     refused: string[];
     fields: LayoutField[];
@@ -232,11 +236,14 @@ export const layoutTemplateRouter = router({
 
             // The ΑΦΜ must be printed in the PDF, because that is how the next
             // invoices of this supplier are recognised.
-            const vats = page.vats.slice();
-            if (vats.includes(issuerVat)) vats.sort(v => (v === issuerVat ? -1 : 0));
+            const customerVat = page.customer_vat ?? null;
+            const rank = (v: string) => (v === customerVat ? 3 : v === page.supplier_vat ? 0 : v === issuerVat ? 1 : 2);
+            const vats = page.vats.slice().sort((a, b) => rank(a) - rank(b));
 
             const saved = [];
             for (const vat of vats) {
+                // Your own ΑΦΜ is on every invoice you receive. Its template is not for this supplier.
+                if (vat === customerVat && vats.length > 1) continue;
                 const t = await getTemplateByVat(vat);
                 if (t) saved.push(t);
             }
@@ -262,6 +269,7 @@ export const layoutTemplateRouter = router({
                 ...page,
                 vats,
                 issuerVat,
+                customerVat,
                 issuerName: String(data.issuer?.name ?? data.supplierName ?? ""),
                 saved,
                 required: MIN_CONFIRMATIONS,

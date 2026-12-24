@@ -311,7 +311,7 @@ export default function ProcessingQueue() {
                                                     <span className="text-xs text-slate-500 truncate max-w-[160px]">{inv.supplierName}</span>
                                                 )}
                                                 {inv.status === "failed" && inv.errorMessage && (
-                                                    <span className="text-xs text-red-500 truncate max-w-[260px]" title={inv.errorMessage}>
+                                                    <span className="text-xs text-red-600 max-w-xl" title={inv.errorMessage}>
                             {inv.errorMessage}
                           </span>
                                                 )}

@@ -1,0 +1,36 @@
+# Builds the desktop packages on real Windows and Linux machines and tries them.
+# Start it by hand (Actions → Desktop packages → Run workflow) or push a tag like desktop-v1.0.0.
+name: Desktop packages
+on:
+  workflow_dispatch:
+  push:
+    tags: ["desktop-v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, program: dist/desktop/packages/win-unpacked/OptimusInvoice.exe, run: "" }
+          - { os: ubuntu-22.04, program: dist/desktop/packages/linux-unpacked/optimus-invoice, run: "xvfb-run -a" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4          # version from package.json
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: pnpm install --frozen-lockfile
+      - run: node desktop/build.mjs
+      - name: Start the program and read an invoice
+        run: ${{ matrix.run }} node desktop/smoke.mjs ${{ matrix.program }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OptimusInvoice-${{ matrix.os }}
+          path: |
+            dist/desktop/packages/*.exe
+            dist/desktop/packages/*.AppImage
+            dist/desktop/packages/*.deb
+          if-no-files-found: error

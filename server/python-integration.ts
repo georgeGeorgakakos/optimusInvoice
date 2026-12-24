@@ -25,12 +25,13 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 // Python scripts directory
-const PYTHON_DIR = path.join(__dirname, "python");
+const PYTHON_DIR = process.env.OPTIMUS_PYTHON_DIR || path.join(__dirname, "python");
 
 // ── Robust Python command detection ──
 let _resolvedPythonCmd: string | null = null;
 
 async function resolvePythonCommand(): Promise<string> {
+  if (process.env.OPTIMUS_PYTHON) return process.env.OPTIMUS_PYTHON;   // desktop app: its own Python
   if (_resolvedPythonCmd) return _resolvedPythonCmd;
 
   const candidates =
@@ -69,7 +70,7 @@ async function resolvePythonCommand(): Promise<string> {
 }
 
 // Data directories for Python ML system
-const DATA_DIR = path.join(__dirname, "../data");
+const DATA_DIR = process.env.OPTIMUS_DATA_DIR || path.join(__dirname, "../data");
 const INVOICES_DIR = path.join(DATA_DIR, "invoices");
 const KNOWLEDGE_BASE_DIR = path.join(DATA_DIR, "knowledge_base");
 const RULES_DIR = path.join(DATA_DIR, "rules");
@@ -307,6 +308,9 @@ async function isVlmAvailable(): Promise<boolean> {
   return status?.status === "ok";
 }
 
+/** Why the desktop app could not read the last document. Shown to the user. */
+let problem: string | null = null;
+
 /**
  * Call VLM service to get OCR text from ALL pages of a PDF.
  *
@@ -424,6 +428,7 @@ async function getVlmOcrText(
     }
 
     const result = (await res.json()) as any;
+    problem = result.problem ?? null;
     const allResults = result.engines || {};
     const totalPages = result.total_pages || 1;
     const bestText: string = result.ocr_text || "";
@@ -904,6 +909,7 @@ export async function classifyAndExtract(
       await getActiveTemplatesPayload()
   );
 
+  if (!vlmResult && problem) throw new Error(problem);
   if (!vlmResult || vlmResult.text.trim().length < 20) {
     throw new Error(
         "[VLM] SLM returned no usable text for " +

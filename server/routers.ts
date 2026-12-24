@@ -15,6 +15,7 @@ import {
 // The extraction pipeline lives in invoiceProcessor.ts and is run by the
 // background worker (queueWorker.ts), not by this router.
 // ─────────────────────────────────────────────────────────────────────────────
+import { addonsRouter } from "./desktop/addonsRouter";
 import { erpModelRouter, knowledgeBaseRouter, productsRouter, rulesRouter } from "./productRouters";
 import { assertNotDuplicate, clerkName, locationsRouter } from "./locationsRouter";
 import { approveAndShare } from "./sharedInvoices";
@@ -447,6 +448,7 @@ export const appRouter = router({
     }),
 
     products: productsRouter,
+    addons: addonsRouter,
 
     configuration: router({
         get: protectedProcedure.query(async ({ ctx }) => {

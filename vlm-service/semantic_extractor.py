@@ -115,6 +115,8 @@ SEMANTIC_ENABLED  = os.getenv("SEMANTIC_ENABLED", "1") == "1"
 SEMANTIC_MODEL    = os.getenv("SEMANTIC_MODEL", "qwen2.5:3b")
 SEMANTIC_TIMEOUT  = int(os.getenv("SEMANTIC_TIMEOUT", "120"))
 LLAMA_CACHE_DIR   = os.getenv("LLAMA_CACHE_DIR", "/root/.cache/llama")
+# A llama.cpp server instead of a model in this process (desktop app)
+TEXT_SERVICE_URL  = os.getenv("TEXT_SERVICE_URL", "")
 LLAMA_N_CTX       = int(os.getenv("LLAMA_N_CTX", "8192"))
 LLAMA_N_THREADS   = int(os.getenv("LLAMA_N_THREADS", "4"))
 # Prompt-processing (prefill) settings. These were set in docker-compose but never
@@ -526,11 +528,22 @@ class SemanticExtractor:
         self._reading = False          # True while an invoice is being read
         self._load_attempts = 0        # bounded retries (was a permanent one-shot latch)
         self._available: Optional[bool] = None
+        if TEXT_SERVICE_URL:
+            from llama_http import LlamaServer
+            self._server: Any = LlamaServer(TEXT_SERVICE_URL)
+        else:
+            self._server = None
 
     # ── Public API ────────────────────────────────────────────────────────────
 
     def is_available(self) -> bool:
         """Check if the LLM is ready (model loaded or loadable)."""
+        if self._server:            # a model can be added or removed at any time
+            info = self._server.info() if SEMANTIC_ENABLED else None
+            self._llm = self._server if info else None
+            if info:
+                self.model_key = info.get("model") or self.model_key
+            return bool(info)
         if self._available is not None:
             return self._available
         if not SEMANTIC_ENABLED:
@@ -547,6 +560,8 @@ class SemanticExtractor:
 
     def is_loaded(self) -> bool:
         """Check if model is currently loaded in memory."""
+        if self._server:            # the gateway loads it on the first call
+            return self.is_available()
         return self._llm is not None
 
     def load(self) -> bool:
@@ -561,6 +576,8 @@ class SemanticExtractor:
         fallback forever, which is why a bad first attempt poisoned every later
         invoice.
         """
+        if self._server:
+            return self.is_available()
         if self._llm is not None:
             return True
         _max_attempts = int(os.getenv("SEMANTIC_LOAD_MAX_ATTEMPTS", "5"))
@@ -611,6 +628,8 @@ class SemanticExtractor:
         One short question to the loaded model, answered as JSON of `schema`
         (Template Studio). Raises RuntimeError with a message for the user.
         """
+        if self._server and not self.is_available():
+            raise RuntimeError("No model is installed. Open Add-ons to download one.")
         if self._llm is None:
             raise RuntimeError("The text model is not loaded yet. Try again in a few minutes.")
         if self._reading:
@@ -622,7 +641,8 @@ class SemanticExtractor:
                 response_format={"type": "json_object", "schema": schema},
             )
             answer = response["choices"][0]["message"]["content"] or ""
-        self.warm_up_soon()
+        if not (self._server and self._server.saved):
+            self.warm_up_soon()
         return answer
 
     # ── Reading the fixed instructions ahead of time ──────────────────────────
@@ -650,9 +670,13 @@ class SemanticExtractor:
 
     def warm_up(self) -> bool:
         """Read the instructions now. False when an invoice came first."""
+        if self._server and not self.is_available():
+            return False
         if self._llm is None or not self._lock.acquire(blocking=False):
             return False
         try:
+            if self._server:
+                return self._prepare(read=True)
             t0 = time.perf_counter()
             llm, tokens = self._llm, self._instruction_tokens()
             done = llm._input_ids[: llm.n_tokens].tolist()
@@ -675,6 +699,10 @@ class SemanticExtractor:
         finally:
             self._lock.release()
 
+    def _prepare(self, read: bool) -> bool:
+        fixed = EXTRACTION_PROMPT.split("Invoice text:\n---\n{TEXT}")[0]
+        return self._server.prepare(SYSTEM_PROMPT, fixed, lambda: self._waiting > 0, read)
+
     def warm_up_soon(self) -> None:
         threading.Thread(target=self.warm_up, daemon=True).start()
 
@@ -696,6 +724,11 @@ class SemanticExtractor:
             with self._urgent():    # llama.cpp handles one request at a time
                 self._reading = True
                 try:
+                    if self._server:
+                        try:
+                            self._prepare(read=False)
+                        except Exception as e:
+                            log.warning(f"[Semantic] Saved instructions not used: {e}")
                     raw_json = self._run_inference(ocr_text, hint)
                 finally:
                     self._reading = False
@@ -716,7 +749,7 @@ class SemanticExtractor:
                 f"[Semantic] Extracted in {elapsed}s — "
 f"reading {st.get('prompt_tokens')} tok took {st.get('read_seconds')}s, "
                 f"writing {st.get('completion_tokens')} tok took {st.get('write_seconds')}s "
-                f"({st.get('gen_tok_per_s')} tok/s), "
+                f"({st.get('gen_tok_per_s')} tok/s), saved {getattr(self._server, 'cached', 0)} tok, "
                 f"issuer={(result.get('issuer') or {}).get('name')} "
                 f"items={len(result.get('lineItems', []))} "
                 f"total={result.get('total')} "
@@ -728,6 +761,9 @@ f"reading {st.get('prompt_tokens')} tok took {st.get('read_seconds')}s, "
         except Exception as e:
             log.error(f"[Semantic] Inference failed: {e} — falling back to regex")
             return self._regex_fallback(ocr_text)
+        finally:
+            if self._server and not self._server.saved:
+                self.warm_up_soon()     # an invoice came first: finish it now
 
     # ── Inference ─────────────────────────────────────────────────────────────
 

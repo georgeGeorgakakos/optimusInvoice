@@ -88,7 +88,16 @@ def inspect(req: InspectRequest) -> Dict[str, Any]:
         pages = min(len(pdf.pages), lt.MAX_PAGES)
         sheets = [_sheet(data, pdf, 1)] + ([_sheet(data, pdf, pages)] if pages > 1 else [])
         vats = lt.supplier_vats(lt._pdf_text(pdf))
-    return {"digital": digital, "pages": pages, "sheets": sheets, "vats": vats, "layout": layout}
+        party = {}
+        words = page.extract_words(x_tolerance=2) if digital else []
+        for f in layout["fields"]:
+            if f["key"] in ("supplier_vat", "customer_vat"):    # words, because close lines overlap
+                inside = " ".join(w["text"] for w in words
+                                  if f["x0"] * page.width <= (w["x0"] + w["x1"]) / 2 <= f["x1"] * page.width
+                                  and f["y0"] * page.height <= (w["top"] + w["bottom"]) / 2 <= f["y1"] * page.height)
+                party[f["key"]] = next(iter(lt.find_vats(inside)), None)
+    return {"digital": digital, "pages": pages, "sheets": sheets, "vats": vats, "layout": layout,
+            "supplier_vat": party.get("supplier_vat"), "customer_vat": party.get("customer_vat")}
 
 
 @router.post("/read")

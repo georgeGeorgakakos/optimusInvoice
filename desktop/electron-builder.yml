@@ -1,0 +1,27 @@
+appId: eu.optimusinvoice.desktop
+productName: OptimusInvoice
+artifactName: OptimusInvoice-${version}-${os}-${arch}.${ext}
+directories:
+  output: ../dist/desktop/packages
+files: [main.cjs, preload.cjs, starting.html, icon.png, package.json]
+npmRebuild: false
+publish: null
+electronLanguages: [en-US, el]
+win:
+  icon: icon.png
+  target: [nsis]
+  extraResources:
+    - { from: ../dist/desktop/win, to: ., filter: ["**/*"] }
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  deleteAppDataOnUninstall: false
+  shortcutName: OptimusInvoice
+linux:
+  icon: icon.png
+  category: Office
+  executableName: optimus-invoice
+  target: [AppImage, deb]
+  extraResources:
+    - { from: ../dist/desktop/linux, to: ., filter: ["**/*"] }

@@ -21,6 +21,7 @@ import ClientProfilePage from "@/pages/ClientProfile";
 import ProcessingQueue from "./pages/ProcessingQueue";
 import TemplateStudio from "./pages/TemplateStudio";
 import Locations from "./pages/Locations";
+import Addons from "./pages/Addons";
 
 function Router() {
     return (
@@ -37,6 +38,7 @@ function Router() {
             <Route path={"/knowledge-base"} component={KnowledgeBase} />
             <Route path={"/configuration"} component={Configuration} />
             <Route path={"/approvals"} component={Approvals} />
+            <Route path={"/addons"} component={Addons} />
             <Route path={"/erp-model"} component={ErpDataModel} />
             <Route path={"/extractions"} component={Extractions} />
             <Route path={"/settings/client-profile"} component={ClientProfilePage} />
