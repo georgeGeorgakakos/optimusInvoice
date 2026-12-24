@@ -18,10 +18,6 @@
  *     onUpdateNow()            → AFTER UPDATE trigger that touches the column
  *     unique()                 → UNIQUE (also the ON CONFLICT target for upserts)
  *
- *   Columns that invoiceDb.ts adds at runtime via ALTER TABLE on MySQL
- *   (products.unit/vatRate/active/source, productMappings.source) are declared
- *   here as EXTRA_COLUMNS, because those ALTERs are no-ops on OptimusDB.
- *
  * ID ALLOCATION
  *   OptimusDB's DML response carries no insert id, so ids are allocated here:
  *   MAX(id) per table is read once at startup and incremented in-process.
@@ -51,17 +47,6 @@ export const APP_TABLES: MySqlTable[] = [
     schema.approvals,
     schema.supplierTemplates,
 ];
-
-/** Columns created by invoiceDb.ensureErpProductColumns() on MySQL. */
-const EXTRA_COLUMNS: Record<string, Array<[string, string]>> = {
-    products: [
-        ["unit", "TEXT DEFAULT 'ΤΕΜ'"],
-        ["vatRate", "TEXT DEFAULT '24'"],
-        ["active", "INTEGER DEFAULT 1"],
-        ["source", "TEXT DEFAULT 'manual'"],
-    ],
-    productMappings: [["source", "TEXT DEFAULT 'manual'"]],
-};
 
 /** Secondary indexes worth having on SQLite (queue claim, per-user lists, joins). */
 const INDEXES: Record<string, string[][]> = {
@@ -137,9 +122,6 @@ function columnsFor(table: MySqlTable): { name: string; columns: ColumnDdl[]; to
         columns.push({ name: c.name, ddl });
     }
 
-    for (const [name, def] of EXTRA_COLUMNS[cfg.name] ?? []) {
-        if (!columns.some(c => c.name === name)) columns.push({ name, ddl: `\`${name}\` ${def}` });
-    }
     return { name: cfg.name, columns, touch, autoId };
 }
 

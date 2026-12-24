@@ -12,13 +12,6 @@ import {
   deleteLineItemsByInvoiceId,
   // Supplier operations (needed because FK refs)
   createSupplier,
-  // Product mapping — actual API uses `getProductMapping` not `getProductMappingBySupplierCode`
-  createProductMapping,
-  getProductMapping,
-  // Transformation rules — actual API uses `getRulesBySupplierId`
-  createTransformationRule,
-  getRulesBySupplierId,
-  updateRuleUsage,
 } from "./invoiceDb";
 
 /**
@@ -172,92 +165,6 @@ describe("Invoice Database Operations", () => {
 
       const items = await getLineItemsByInvoiceId(invoiceId);
       expect(items).toEqual([]);
-    });
-  });
-
-  describe("Product Mapping Operations", () => {
-    it("creates and retrieves product mappings", async () => {
-      // Use a unique supplierCode per run so we don't collide with stale data.
-      const code = `SUP-PROD-${Date.now()}`;
-
-      // confidence is stored as a varchar on the 0–100 scale (NOT a decimal
-      // 0.0–1.0). The schema default is "100".
-      const mappingId = await createProductMapping({
-        supplierId: testSupplierId,
-        supplierCode: code,
-        erpCode: "ERP-PROD-001",
-        confidence: "95",
-      });
-
-      expect(typeof mappingId).toBe("number");
-      expect(mappingId).toBeGreaterThan(0);
-
-      // Real function name is getProductMapping (not getProductMappingBySupplierCode).
-      const retrieved = await getProductMapping(testSupplierId, code);
-      expect(retrieved).toBeDefined();
-      expect(retrieved?.erpCode).toBe("ERP-PROD-001");
-      expect(retrieved?.supplierCode).toBe(code);
-      expect(retrieved?.confidence).toBe("95");
-    });
-
-    it("returns undefined for non-existent mapping", async () => {
-      const result = await getProductMapping(testSupplierId, "DOES-NOT-EXIST");
-      expect(result).toBeUndefined();
-    });
-  });
-
-  describe("Transformation Rule Operations", () => {
-    it("creates and retrieves transformation rules", async () => {
-      const ruleId = await createTransformationRule({
-        supplierId: testSupplierId,
-        ruleType: "prefix_addition",
-        pattern: "Add prefix '317-'",
-        // confidence is varchar on 0–100 scale, NOT 0.0–1.0 decimal
-        confidence: "100",
-        examples: JSON.stringify([
-          { from: "74245", to: "317-74245" },
-          { from: "74333", to: "317-74333" },
-        ]),
-      });
-
-      expect(typeof ruleId).toBe("number");
-      expect(ruleId).toBeGreaterThan(0);
-
-      // Real function name is getRulesBySupplierId.
-      const rules = await getRulesBySupplierId(testSupplierId);
-      const created = rules.find(r => r.id === ruleId);
-
-      expect(created).toBeDefined();
-      expect(created?.ruleType).toBe("prefix_addition");
-      expect(created?.pattern).toBe("Add prefix '317-'");
-      expect(created?.confidence).toBe("100");
-    });
-
-    it("updates rule usage statistics", async () => {
-      const ruleId = await createTransformationRule({
-        supplierId: testSupplierId,
-        ruleType: "suffix_removal",
-        pattern: "Remove '-A' suffix",
-        confidence: "80",
-      });
-
-      // First successful usage
-      await updateRuleUsage(ruleId, true);
-      let rules = await getRulesBySupplierId(testSupplierId);
-      let updated = rules.find(r => r.id === ruleId);
-
-      expect(updated).toBeDefined();
-      expect(updated?.usageCount).toBe(1);
-      expect(updated?.successCount).toBe(1);
-      expect(updated?.lastUsed).not.toBeNull();
-
-      // Second usage — this time unsuccessful: usageCount goes up, successCount does not
-      await updateRuleUsage(ruleId, false);
-      rules = await getRulesBySupplierId(testSupplierId);
-      updated = rules.find(r => r.id === ruleId);
-
-      expect(updated?.usageCount).toBe(2);
-      expect(updated?.successCount).toBe(1);
     });
   });
 });

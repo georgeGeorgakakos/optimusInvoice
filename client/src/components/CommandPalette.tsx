@@ -79,7 +79,7 @@ export function CommandPalette({
     { icon: Archive, label: "Extractions", path: "/extractions" },
     { icon: ShieldCheck, label: "Approvals", path: "/approvals" },
     { icon: MapPin, label: "Locations", path: "/locations" },
-    { icon: Layers, label: "ERP data model", path: "/erp-model" },
+    { icon: Layers, label: "ERP products", path: "/erp-model" },
     { icon: Columns3, label: "Template Studio", path: "/templates" },
     { icon: Brain, label: "Learned rules", path: "/rules" },
     { icon: Database, label: "Knowledge base", path: "/knowledge-base" },

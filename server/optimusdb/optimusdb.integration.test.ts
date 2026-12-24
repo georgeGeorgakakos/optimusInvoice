@@ -145,8 +145,6 @@ describe("OptimusDB backend (mock node, real SQLite)", () => {
         }
         const names = (await inv.getAllSuppliers()).map(s => s.name).filter(n => n.startsWith("Supplier "));
         expect(names).toEqual(["Supplier A", "Supplier B", "Supplier C"]);
-        const page = await inv.getAllErpProducts({ pageSize: 1 }); // LIMIT inside the guarded subquery
-        expect(page.rows.length).toBeLessThanOrEqual(1);
     });
 
     it("keeps updatedAt fresh via trigger and records steps/progress", async () => {
@@ -193,40 +191,7 @@ describe("OptimusDB backend (mock node, real SQLite)", () => {
         expect(exp[0].supplier.name).toBe("Παπαδόπουλος Α.Ε.");
     });
 
-    it("runs the ERP data model paths (raw SQL inserts, extra columns, search)", async () => {
-        const r1 = await inv.upsertErpProduct({ erpCode: "317-74245", description: "Βίδα Group Value", category: "Hardware" });
-        expect(r1.created).toBe(true);
-        const r2 = await inv.upsertErpProduct({ erpCode: "317-74245", price: "1.10" });
-        expect(r2).toEqual({ id: r1.id, created: false });
-        const page = await inv.getAllErpProducts({ search: "Group Value", activeOnly: true });
-        expect(page.total).toBe(1);
-        expect(page.rows[0].erpCode).toBe("317-74245");
-        expect(await inv.getProductCategories()).toEqual(["Hardware"]);
-        const bulk = await inv.bulkImportProducts([{ erpCode: "A1" }, { erpCode: "A2", description: "x'y" }]);
-        expect(bulk).toMatchObject({ created: 2, errors: 0 });
-        const st = await inv.getErpModelStats();
-        expect(Number(st.totalProducts)).toBe(3);
-        expect(Number(st.unmapped)).toBe(1);
-        expect((await inv.searchProducts("317"))[0].erpCode).toBe("317-74245");
-    });
-
-    it("runs mappings, rules, raw-execute reports and configuration", async () => {
-        const mapId = await inv.createProductMapping({ supplierId, supplierCode: "99999", erpCode: "A1" });
-        await inv.updateMappingUsage(mapId);
-        const maps: any = await inv.getAllMappings();
-        expect(maps[0]).toMatchObject({ supplierCode: "99999", source: "manual", supplierName: "Παπαδόπουλος Α.Ε." });
-        expect(String(maps[0].createdAt)).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}/); // raw rows: string on both backends
-
-        const unmapped: any = await inv.getUnmappedItems();
-        expect(unmapped[0][0]).toMatchObject({ supplierCode: "74245", occurrences: 1 });
-        expect(await inv.getAutoMatchRate()).toBe(0);
-
-        const ruleId = await inv.createTransformationRule({ supplierId, ruleType: "prefix_addition", pattern: "317-" });
-        await inv.updateRuleUsage(ruleId, true);
-        const rules = await inv.getRulesBySupplierId(supplierId);
-        expect(rules[0]).toMatchObject({ usageCount: 1, successCount: 1 });
-        expect(Number(await inv.getRulesCount())).toBe(1);
-
+    it("stores the configuration once per user", async () => {
         await inv.upsertConfiguration({ userId, settingsJson: JSON.stringify({ vlmEngine: "qwen35_local" }) });
         await inv.upsertConfiguration({ userId, settingsJson: JSON.stringify({ vlmEngine: "surya" }) });
         await inv.updateConnectionTest(userId, true);

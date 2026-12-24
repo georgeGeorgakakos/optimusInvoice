@@ -51,7 +51,7 @@ OptimusInvoice removes manual data entry for supplier invoices going into an ERP
 * **Reads anything.** Every digital PDF is read from its text layer, and a text model maps the unclear ones. Scanned documents go through **MinerU**, **Surya OCR** or **PaddleOCR PP-StructureV3**. Hard layouts can be sent to one of four local **vision-language models** (Qwen2.5-VL, Gemma 3, Qwen3-VL, Qwen3.5).
 * **Understands Greek invoices.** myDATA / ΑΑΔΕ headers (MARK, UID, authentication code, provider), ΑΦΜ / ΔΟΥ / ΓΕΜΗ, Greek number formats (`1.234,56`), the combined *Τιμολόγιο Πώλησης – Δελτίο Αποστολής*, credit notes, CMRs and dispatch notes.
 * **Checks its own work.** The invoice's arithmetic (qty × price, Σ lines, VAT, totals) is used to repair, validate and score every extraction. Vision results are flagged for review and never silently "fixed".
-* **Learns supplier codes** *(not connected yet, [§18 #17](#18-known-issues--tech-debt))*. A four-algorithm matcher is designed to map supplier product codes to ERP codes, and to learn a transformation rule after about 3 corrections per pattern.
+* **Learns supplier codes.** You keep your ERP product list in the app (edit, import and export Excel or CSV). Choose a product for an invoice line once, and the next invoice of that supplier uses it. After three choices with the same pattern the app learns a rule ([§10](#10-product-matching--rule-learning)).
 * **Shares approved invoices between locations.** Each location runs its own app and OptimusDB node, and sees what the others approved, with a warning before the same invoice is approved twice ([§2.6](#26-sharing-approved-invoices-between-locations)).
 * **Stores everything in OptimusDB.** Invoices, the processing queue, mappings, rules and settings live in the SQLite knowledge base of an **OptimusDB** node, our decentralised data store from the Swarmchestrate project ([details](docs/DATABASE_BACKENDS.md)).
 * **Runs offline on a CPU box.** All models are pre-downloaded into `./model_cache`, and every model stack lives in its own container. A GPU compose file is available for OCI A10 VMs.
@@ -236,7 +236,7 @@ sequenceDiagram
 | Status merge rule between sites | ⬜ to do |
 | ERP posting only on the coordinator (OptimusDB `election`) | ⬜ to do |
 | Tablet capture app (PWA or Electron build) with an embedded edge node | ⬜ to do |
-| Replication of templates, mappings and rules | ⬜ to do (matching must work first, §18 #17) |
+| Replication of templates, mappings and rules | ⬜ to do (works per location now, §10) |
 
 ---
 
@@ -421,7 +421,7 @@ All services join the external Docker network **`optimus_ai_net`**. Model weight
 
 | Service | Container | Port (host → internal) | Role | Model / runtime | In compose |
 |---|---|---|---|---|---|
-| `app` | `optimus-app` | 3000 → 3000 | React UI, tRPC API, queue worker, Python ML matcher | Node 22 · Express 4 · tRPC 11 | local · prod · GPU |
+| `app` | `optimus-app` | 3000 → 3000 | React UI, tRPC API, queue worker, product matching | Node 22 · Express 4 · tRPC 11 | local · prod · GPU |
 | `optimusdb` | `optimusdb` | 8089 → 8089 (prod: internal) | **Data store and job queue** (profile `optimusdb`). Volumes `optimusdb-data` + `optimusdb-ipfs`; TinyLlama GGUF mounted from `./optimusdb-models/` | OptimusDB (Go, libp2p, OrbitDB) · SQLite KB via `sqldml` · TinyLlama via llama-server | local · prod · GPU |
 | `mysql` | `optimus-mysql` | 3306 → 3306 | *Legacy*, only to migrate old data (profile `mysql`) | MySQL 8.0 | local · prod · GPU |
 | `vlm` | `vlm-service` | **8300 → 8100** | Dispatcher, pdfplumber, Surya, semantic LLM, regex, validators | Surya 0.6.13 · transformers 4.46.3 · llama-cpp-python 0.3.16 · Qwen2.5-3B-Instruct Q4_K_M | local · prod · GPU |
@@ -551,7 +551,6 @@ sequenceDiagram
     participant W as Queue worker
     participant V as vlm-service
     participant S as Sidecar
-    participant PY as Python ML
     U->>UI: drop PDFs
     UI->>API: invoices.upload (base64)
     API->>DB: store file · status=pending
@@ -571,13 +570,12 @@ sequenceDiagram
         end
         V-->>W: invoice JSON + method + text
         W->>DB: line items · progress strings · engine
-        W->>PY: ml_product_matcher_v2 (per line)
-        PY-->>W: candidates + confidence
+        W->>W: match lines: known codes, rules, product list
         W->>DB: auto-accept ≥ threshold · status=review_needed
         W->>W: write extractions/…json · notify
     end
     U->>UI: review, correct, approve
-    UI->>API: products.confirmMatch → rule learning
+    UI->>API: products.confirmMatch → remember the code, learn rules
     UI->>API: approvals.decide → softone.createInvoice
 ```
 
@@ -600,7 +598,7 @@ stateDiagram-v2
 
 **Document-type branches** (in `invoiceProcessor.ts`):
 
-| Type | Line items | ML matching | Stored as | Final status |
+| Type | Line items | Product matching | Stored as | Final status |
 |---|---|---|---|---|
 | `invoice`, `credit_note` | ✅ | ✅ per line, auto-accept ≥ `autoAcceptThreshold` (default **90**) | `invoiceLineItems` + `extractedDataJson` | `review_needed` |
 | `dispatch_note` | goods list | – | JSON fields | `completed` |
@@ -611,27 +609,45 @@ stateDiagram-v2
 
 ## 10. Product matching & rule learning
 
-> 🔴 **Not connected yet.** The app starts both scripts below, but they ignore its input and run their built-in demo, so real lines get no matches ([§18 #17](#18-known-issues--tech-debt)). This section describes the design.
+Every line is matched against **your product list**. A line can never be matched to a product that is not in it. The work is done in the app itself (`server/productMatching.ts`, about 10 ms per line with 20,000 products), without Python or a model.
 
-`ml_product_matcher_v2.py` runs once per line item, called as a Python child process from the app:
-
-| Priority | Algorithm | Confidence |
+| Order | How | Certainty |
 |---|---|---|
-| 1 | Exact code in the knowledge base | 100 |
-| 2 | Learned transformation rule for this supplier | 75–95 |
-| 3 | Fuzzy code similarity (`difflib`) | 40–74 |
-| 4 | Description similarity | 20–60 |
+| 1 | **Known:** this supplier's code was chosen before. Lines without a code use the description | 100 (80 when the description has changed completely) |
+| 2 | **Rule:** a learned rule turns the supplier's code into one of ours | up to 98 |
+| 3 | **Same code:** the supplier prints our own code and the descriptions agree | 95 (50–80 when they do not) |
+| 4 | **Similar code:** one code contains the other, or one character differs | up to 85 |
+| 5 | **Similar description:** the words are alike. Another size (50W, 100W) counts against it | up to 85 |
 
-`rule_learning_engine.py` watches corrections (`products.confirmMatch`) and creates a rule after **3 confirmations** of the same pattern: `prefix_addition`, `prefix_removal`, `suffix_addition`, `suffix_removal`, `separator_removal`, `character_replacement` or `regex_pattern`.
+From **90** up (`autoAcceptThreshold`) a match is accepted without asking, so 4 and 5 are only suggestions. Two equally good answers are never accepted. Every suggestion says why it was made.
 
-| Invoice | Supplier code | User picks | System |
+### What happens when you choose a product
+
+1. The pair *supplier code → our code* is saved for this supplier (**Knowledge Base**). A new choice replaces an old one.
+2. The rules of this supplier are worked out again from all its pairs. A rule needs 3 different products (setting). A pair counts against a rule only when the rule gives another product that really is in the list.
+3. The waiting lines of this supplier, on all invoices under review, are matched again. Lines that a person chose, and approved invoices, are never changed.
+
+| Line | Supplier code | You choose | What the app does |
 |---|---|---|---|
-| #1 | `74245` | `317-74245` | records |
-| #2 | `74810` | `317-74810` | records |
-| #3 | `75001` | `317-75001` | ✅ rule: add prefix `317-` |
-| #4+ | any | – | applied automatically |
+| 1 | `74245` | `317-74245` | remembers it |
+| 2 | `74333` | `317-74333` | remembers it |
+| 3 | `74677` | `317-74677` | learns: put `317-` in front |
+| 4 | `74810` | – | matches `317-74810` by the rule |
 
-Rules and mappings can be edited in **Knowledge Base** and **Rule Learning**. ERP catalogue import and auto-mapping live under **ERP Data Model**.
+The supplier is found by ΑΦΜ, or by name when no ΑΦΜ was read, and saved on the invoice. If neither was read, nothing is remembered and the clerk is told.
+
+### The product list (ERP Products)
+
+![Lines that wait for a product, each with a suggestion](docs/figures/erp_waiting.png)
+
+* **Default list:** 55 sample products to start with (`server/defaultProducts.ts`, codes and prices are examples). They are marked *sample* and removed with one click. Your own products stay. Change this file to give new installations your own list.
+* **Edit:** click a cell. Several products at once can be switched on or off, moved to a category, exported or deleted. Changing a code also changes it in the Knowledge Base.
+* **Import:** `.xlsx` or `.csv` (also Windows-1253, as Excel saves it in Greece). Greek and English headings are recognised and can be corrected. You see what is new, changed or wrong before anything is written. Empty cells keep the present value. *Delete them, the file is the whole list* also removes products that are not in the file.
+* **Export:** Excel keeps codes as text (`00123`). CSV uses semicolons and decimal commas. Both can be imported again.
+* **Switched off:** the product stays in the list but is not used for matching.
+* **Waiting lines:** all lines without a product, one row per supplier and code.
+
+The list, the pairs and the rules belong to one location. They are not shared between locations yet.
 
 ---
 
@@ -672,9 +688,9 @@ Each deployment serves **one receiving client** (the operator, e.g. METRO or Fer
 | `/locations` | Locations | Connected locations and the invoices each one approved, search, details (read only) |
 | `/templates` | Template Studio | Teach a supplier's layout by drag and drop or by prompt ([guide](docs/TEMPLATE_STUDIO.md)) |
 | `/extractions` | Extractions | Browse / view / delete archived JSON by date and client |
-| `/knowledge-base` | Knowledge Base | Mappings, rules, suppliers, CSV import |
-| `/rules` | Rule Learning | Learned rules, edit / delete, stats |
-| `/erp-model` | ERP Data Model | Product catalogue, categories, import, auto-map, unmapped |
+| `/knowledge-base` | Knowledge Base | What each supplier calls your products, rules, suppliers, Excel export and import |
+| `/rules` | Learned Rules | Learned rules with their examples, on / off, delete, add and try a rule |
+| `/erp-model` | ERP Products | Product list with edit, import and export; waiting lines; matching settings |
 | `/configuration` | Configuration | ERP connector, **guided engine picker + advanced comparison table**, VLM status grid + preload, native text, ML thresholds |
 | `/settings/client-profile` | Client Profile | Tenant profile editor + ΓΕΜΗ lookup |
 
@@ -696,9 +712,9 @@ All endpoints are tRPC procedures under `/api/trpc`. Types flow end-to-end, so T
 | `invoices` | `list`, `getById`, `delete`, `getPdf`, `upload`, `process` (enqueue), `batchEnqueue`, `queueStatus`, `retry`, `cancelQueued`, `statistics`, `analytics`, `exportHistory`, `exportById` |
 | `extractions` | `list`, `get`, `delete`, `reexport` |
 | `products` | `search`, `match`, `confirmMatch` |
-| `rules` | `list`, `bySupplier`, `statistics` |
-| `knowledgeBase` | `mappings`, `updateMapping`, `deleteMapping`, `rules`, `deleteRule`, `updateRule`, `suppliers`, `stats`, `importMappings` |
-| `erpModel` | `products`, `categories`, `stats`, `mappingCounts`, `unmapped`, `upsertProduct`, `deleteProduct`, `importProducts`, `autoMap`, `allMappings`, `addMapping`, `updateMapping`, `deleteMapping`, `exportProducts`, `suppliers` |
+| `rules` | `list`, `tryOut`, `add`, `setStatus` |
+| `knowledgeBase` | `mappings`, `addMapping`, `updateMapping`, `deleteMapping`, `importMappings`, `suppliers`, `stats` |
+| `erpModel` | `list`, `all`, `categories`, `stats`, `add`, `update`, `bulkUpdate`, `remove`, `planImport`, `import`, `addDefault`, `removeDefault`, `waiting`, `matchWaiting`, `settings` |
 | `softone` | `testConnection`, `getProducts`, `findProduct`, `getSuppliers`, `findSupplier`, `createInvoice` |
 | `approvals` | `pending`, `byInvoice`, `submit`, `decide`, `history`, `exportApproved`, `pendingCount`, `autoRejectDuplicate` |
 | `notifications` | `list`, `unreadCount`, `markRead`, `markAllRead` |
@@ -725,11 +741,11 @@ Tables (Drizzle, `drizzle/schema.ts`; created in OptimusDB as `oi_<table>`): `us
 optimusInvoice/
 ├── client/src/
 │   ├── pages/                 15 routed pages (see §12) + ComponentShowcase
-│   ├── components/            DashboardLayout (+ starting screen), EngineSelector, CommandPalette, ProcessingTimeline, studio/ (Template Studio), ui/ (shadcn)
-│   └── lib/                   trpc, csvExport, exportInvoices
+│   ├── components/            DashboardLayout (+ starting screen), EngineSelector, CommandPalette, ProcessingTimeline, studio/ (Template Studio), products/ (ERP Products), ui/ (shadcn)
+│   └── lib/                   trpc, csvExport, exportInvoices, tableFile (Excel and CSV)
 ├── server/
 │   ├── _core/                 Express bootstrap, tRPC, OAuth, env, LLM / voice / map helpers
-│   ├── routers.ts             appRouter (11 inline routers) + clientProfile, vlm, layoutTemplates and locations
+│   ├── routers.ts             appRouter (7 inline routers) + clientProfile, vlm, layoutTemplates, locations and the 4 of productRouters.ts
 │   ├── invoiceProcessor.ts    ★ shared extraction pipeline (called by the worker)
 │   ├── queueWorker.ts         ★ persistent background queue
 │   ├── python-integration.ts  Node ↔ vlm-service bridge, doc-type detection
@@ -741,6 +757,7 @@ optimusInvoice/
 │   ├── optimusdb/             ★ OptimusDB backend: translator, sqldml client, schema bootstrap, tests
 │   ├── softoneClient.ts       SoftOne ERP client
 │   ├── layoutTemplateRouter.ts · layoutTemplateDb.ts   ★ Template Studio API and storage
+│   ├── productMatching.ts · matchingDb.ts · productListDb.ts · productRouters.ts · defaultProducts.ts   ★ product list, matching, learning
 │   ├── sharedInvoices.ts · locationsRouter.ts          ★ approved invoices shared between locations
 │   └── python/                ★ SOURCE OF TRUTH for every service's Python
 │       ├── vlm_service.py              → copied to vlm-service/app.py
@@ -751,7 +768,7 @@ optimusInvoice/
 │       ├── mineru_* · paddle_ocr_* · paddle_kie.py · paddle_ppchatocr.py
 │       ├── ensemble_extractor.py · geometric_columns.py · arithmetic_validator.py · supplier_layout_profiles.py
 │       ├── invoice_extractor_advanced.py · document_classifier.py · credit_note/cmr/dispatch_extractor.py
-│       └── ml_product_matcher_v2.py · rule_learning_engine.py · softone_api_client.py
+│       └── softone_api_client.py · ml_product_matcher_v2.py, rule_learning_engine.py (old demos, not used)
 ├── vlm-service/  gemma-vl-service/  mineru-service/  paddle-ocr-service/   build contexts (Dockerfile + staged .py)
 ├── Dockerfile.app · Dockerfile.qwen_vl · Dockerfile.gemma_vl · Dockerfile.mineru · Dockerfile.vlm (CUDA)
 ├── docker-compose.yml · docker-compose.prod.yml · docker-compose.GPU.yml · docker-compose.locations.yml   (+ dated snapshots)
@@ -899,7 +916,7 @@ Build locally, then `docker save` the images (`optimus-app`, `vlm-service`, `gem
 | gemma-vl | explicit `GEMMA_VL_MODEL_PATH` / `GEMMA_VL_MMPROJ_PATH` snapshot paths, `LLAMA_N_CTX=8192`, `LLAMA_N_BATCH=1024`, `GEMMA_MAX_NEW_TOKENS=1536`, `GEMMA_JSON_GRAMMAR=0`, `GEMMA_TEXT_GROUNDING=1` (`GEMMA_GROUNDING_MAX_CHARS=6000`), `GEMMA_VL_DPI=100`, `HF_TOKEN` |
 | qwen3vl | `--ctx-size 4096 --threads 10 --parallel 1 --no-mmap --temp 0.2 -n 2048` (b6907 has the multimodal KV-cache fix) |
 | qwen35 | `--threads 12 --temp 0.1 --reasoning off --no-mmap` on b9828 |
-| app | Volumes `uploads:/app/uploads` (unused: PDFs go to `/app/data/uploads`, §18 #18) and `extractions:/app/extractions` (JSON exports) |
+| app | Volumes `uploads-data:/app/data/uploads` (invoice PDFs, after `Keep-Pdfs.ps1`, §18 #18) and `extractions:/app/extractions` (JSON exports) |
 | optimusdb | `OPTIMUSDB_IMAGE` (default `ghcr.io/georgegeorgakakos/optimusdb:latest`); volumes `optimusdb-data`, `optimusdb-ipfs`; TinyLlama bind mount (§6.2) |
 | mineru | `MINERU_BACKEND=pipeline`, `MINERU_DEVICE_MODE=cpu`, `MINERU_LANG=el` |
 | paddle-ocr | `PADDLE_LANG=el`, `PADDLE_USE_TABLE=1`, `PADDLE_DPI=150`, `PADDLE_KIE_BACKEND=none\|llama_server\|ppchatocr`, `KIE_LLM_URL=http://qwen35:8800` |
@@ -965,8 +982,8 @@ Found while reviewing the 2026-10-24 snapshot; updated 2026-12-24. 🔴 = wrong 
 | ⚪ 11 | Stray `--json` file (an `.xlsx`) at the repo root, from a mistyped CLI flag | Clutter | Delete |
 | ⚪ 12 | Doc drift: the compose header lists 7 services (there are 9). The UI comments say Qwen3-VL **Q5**_K_M but compose loads **Q4**_K_M. Several docs predate the queue and sidecars (see §5) | Misleading docs | Update when touching each file |
 | ✅ 14 | The *Push to OptimusDB* feature called `/catalog/entries` and `/health`, which OptimusDB's HTTP API does not have | The push never succeeded | **Replaced** (24 Dec 2026) by sharing approved invoices through `crudput` (§2.6). `server/optimusDbClient.ts` is no longer used and can be deleted |
-| 🔴 17 | `ml_product_matcher_v2.py` and `rule_learning_engine.py` ignore the arguments the app sends, and run a demo with test data | No line is ever matched automatically, and corrections teach nothing | Read the app's input, and keep products, mappings and rules in the database |
-| 🔴 18 | The app writes PDFs to `/app/data/uploads`, but compose mounts the `uploads` volume at `/app/uploads` | Every rebuild of the app container **deletes the uploaded PDFs** | `docker-compose.locations.yml` adds the right volume, and `Start-TwoLocations.ps1` rescues the existing files. Still to correct in the three main compose files |
+| ✅ 17 | Product matching and rule learning ran a demo instead of the app's data | No line was matched, corrections taught nothing | **Fixed** (Dec 2026), see §10 |
+| 🟡 18 | The compose files mounted the PDF volume at `/app/uploads`, but the app writes to `/app/data/uploads` | Every rebuild of the app container **deletes the uploaded PDFs** | Run `Keep-Pdfs.ps1` once before the next rebuild, and with `-Restore` after it. It saves the PDFs and corrects the compose files |
 | 🔴 19 | An OptimusDB node runs any SQL that a connected peer sends (`/sqldml/1.0.0`), with no check in that handler, and there is no private network key | A peer could read or change users and invoices | Fix in the OptimusDB repo before connecting real sites. Until then, only trusted nodes on one machine or a VPN |
 | 🟡 20 | Without OAuth, the clerk's name on an approval is typed in | It is not verified | Set up OAuth, or add accounts for clerks |
 | 🟡 15 | The OptimusDB image ships an empty TinyLlama GGUF and keeps its IPFS repo outside `/root/.cache/optimusdb` | Fresh installs crash-loop TinyLlama; recreating the container hangs the node | Worked around in compose (§6.2). Fix in the OptimusDB repo: put the repo under the data volume (or declare `VOLUME /root/swarmkbIpfs`) and bake in or drop the model |
@@ -985,7 +1002,7 @@ From [`BACKEND_FEATURE_SPECS.md`](BACKEND_FEATURE_SPECS.md) and the open items a
 - [ ] **Multi-currency / FX** fields on invoices and lines
 - [ ] **Confidence-driven review queue** using arithmetic and vision-validator scores
 - [ ] Surface vision `needs_review` and issues in the UI (#7)
-- [ ] **Connect product matching and rule learning** to the app's data (#17)
+- [x] **Product matching and rule learning** on the app's data (#17)
 - [x] **Multi-site, first step:** share approved invoices between OptimusDB nodes (§2.6)
 - [ ] **Multi-site, next:** share templates and rules; only the elected coordinator posts to the ERP
 - [x] Skip the LLM on digital PDFs when the layout and the arithmetic prove the result (§8)

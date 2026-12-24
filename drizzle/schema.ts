@@ -50,6 +50,12 @@ export const products = mysqlTable("products", {
   description: text("description"),
   price: varchar("price", { length: 32 }),
   category: varchar("category", { length: 128 }),
+  unit: varchar("unit", { length: 32 }).default("ΤΕΜ"),
+  vatRate: varchar("vatRate", { length: 16 }).default("24"),
+  /** 1 = can be chosen for new invoices, 0 = kept for old ones only. */
+  active: int("active").default(1),
+  /** manual | import | default | invoice */
+  source: varchar("source", { length: 32 }).default("manual"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -157,6 +163,8 @@ export const invoiceLineItems = mysqlTable("invoiceLineItems", {
   totalWithVat: varchar("totalWithVat", { length: 32 }),
   matchStatus: mysqlEnum("matchStatus", ["matched", "pending", "manual", "failed"]).default("pending").notNull(),
   matchConfidence: varchar("matchConfidence", { length: 8 }), // 0-100
+  /** Why this product: known | rule | same_code | similar_code | description | choice */
+  matchMethod: varchar("matchMethod", { length: 32 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
@@ -174,6 +182,8 @@ export const productMappings = mysqlTable("productMappings", {
   description: text("description"),
   price: varchar("price", { length: 32 }),
   confidence: varchar("confidence", { length: 8 }).default("100"), // 0-100
+  /** manual = a person chose it, import = from a file. */
+  source: varchar("source", { length: 32 }).default("manual"),
   usageCount: int("usageCount").default(0).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
@@ -202,7 +212,11 @@ export const transformationRules = mysqlTable("transformationRules", {
   confidence: varchar("confidence", { length: 8 }).default("0").notNull(), // 0-100
   usageCount: int("usageCount").default(0).notNull(),
   successCount: int("successCount").default(0).notNull(),
-  examples: text("examples"), // JSON array of example transformations
+  examples: text("examples"), // JSON array of { from, to }
+  /** active | off (switched off by a person) | deleted (never learned again) */
+  status: varchar("status", { length: 16 }).default("active"),
+  /** learned | manual */
+  source: varchar("source", { length: 16 }).default("learned"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
   lastUsed: timestamp("lastUsed"),

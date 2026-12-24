@@ -15,7 +15,12 @@ import {
   ArrowUpDown, Database, Download, Edit2, FileUp, GitBranch, Link2, Search,
   Trash2, Users, X, Check, AlertCircle,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { DropFile } from "@/components/products/ImportProducts";
+import ProductPicker from "@/components/products/ProductPicker";
+import { useProductsChanged } from "@/components/products/ProductsTable";
+import type { RouterOutputs } from "@/lib/routerTypes";
+import { download, guessColumns, readTable, today, xlsxBlob } from "@/lib/tableFile";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import {
   Globe, Mail, Phone, CreditCard, Landmark, Hash, MapPin, Briefcase, User,
@@ -31,25 +36,34 @@ function fmtDate(d: string | Date | null | undefined) {
 
 export default function KnowledgeBase() {
   const [tab, setTab] = useState("mappings");
-  const [search, setSearch] = useState("");
+  const [search, setSearch] = useState(() => new URLSearchParams(window.location.search).get("q") ?? "");
   const [editMapping, setEditMapping] = useState<any>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ type: "mapping" | "rule"; id: number; label: string } | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [sortField, setSortField] = useState<string>("updatedAt");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("desc");
-  const fileRef = useRef<HTMLInputElement>(null);
 
   // ── Queries ──
-  const { data: mappings = [], isLoading: loadingMappings, refetch: refetchMappings } = trpc.knowledgeBase.mappings.useQuery();
-  const { data: rules = [], isLoading: loadingRules, refetch: refetchRules } = trpc.knowledgeBase.rules.useQuery();
+  const { data: mappings = [], isLoading: loadingMappings } = trpc.knowledgeBase.mappings.useQuery();
+  const { data: rules = [], isLoading: loadingRules, refetch: refetchRules } = trpc.rules.list.useQuery();
   const { data: suppliers = [], isLoading: loadingSuppliers } = trpc.knowledgeBase.suppliers.useQuery();
   const { data: stats } = trpc.knowledgeBase.stats.useQuery();
 
   // ── Mutations ──
-  const updateMappingMut = trpc.knowledgeBase.updateMapping.useMutation({ onSuccess: () => { refetchMappings(); setEditMapping(null); toast.success("Mapping updated"); } });
-  const deleteMappingMut = trpc.knowledgeBase.deleteMapping.useMutation({ onSuccess: () => { refetchMappings(); setDeleteTarget(null); toast.success("Mapping deleted"); } });
-  const deleteRuleMut = trpc.knowledgeBase.deleteRule.useMutation({ onSuccess: () => { refetchRules(); setDeleteTarget(null); toast.success("Rule deleted"); } });
-  const importMut = trpc.knowledgeBase.importMappings.useMutation({ onSuccess: (r) => { refetchMappings(); setImportOpen(false); toast.success(`Imported ${r.imported} mappings`); } });
+  const changed = useProductsChanged();
+  const fail = (e: { message: string }) => { toast.error(e.message); };
+  const updateMappingMut = trpc.knowledgeBase.updateMapping.useMutation({ onSuccess: () => { changed(); setEditMapping(null); toast.success("Changed"); }, onError: fail });
+  const deleteMappingMut = trpc.knowledgeBase.deleteMapping.useMutation({ onSuccess: () => { changed(); setDeleteTarget(null); toast.success("Deleted"); }, onError: fail });
+  const deleteRuleMut = trpc.rules.setStatus.useMutation({ onSuccess: () => { refetchRules(); setDeleteTarget(null); toast.success("Rule deleted"); }, onError: fail });
+  const importMut = trpc.knowledgeBase.importMappings.useMutation({
+    onSuccess: r => {
+      changed();
+      setImportResult(r);
+      if (r.saved) toast.success(`${r.saved} supplier codes saved`);
+    },
+    onError: fail,
+  });
+  const [importResult, setImportResult] = useState<RouterOutputs["knowledgeBase"]["importMappings"] | null>(null);
 
   // ── Filtering ──
   const filteredMappings = useMemo(() => {
@@ -97,47 +111,37 @@ export default function KnowledgeBase() {
     else { setSortField(field); setSortDir("asc"); }
   };
 
-  // ── Export CSV ──
-  const exportCSV = () => {
-    const rows = filteredMappings.map((m: any) => [
-      m.supplierCode, m.erpCode, (m.description || "").replace(/"/g, '""'),
-      m.supplierName || "", m.confidence, m.usageCount, fmtDate(m.lastUsed),
-    ]);
-    const header = "Supplier Code,ERP Code,Description,Supplier,Confidence,Uses,Last Used";
-    const csv = [header, ...rows.map(r => r.map((c: any) => `"${c}"`).join(","))].join("\n");
-    const blob = new Blob(["\uFEFF" + csv], { type: "text/csv;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a"); a.href = url; a.download = "knowledge_base_mappings.csv"; a.click();
-    URL.revokeObjectURL(url);
-    toast.success("Exported CSV");
-  };
+  // ── Export and import ──
+  const exportExcel = () =>
+    download(
+      xlsxBlob(["Κωδικός προμηθευτή", "Κωδικός ERP", "Περιγραφή", "Προμηθευτής", "ΑΦΜ προμηθευτή", "Χρήσεις"],
+        filteredMappings.map((m: any) => [m.supplierCode, m.erpCode, m.description, m.supplierName, m.supplierVat, m.usageCount]),
+        "Supplier codes", [22, 22, 48, 36, 16, 10]),
+      `supplier-codes-${today()}.xlsx`
+    );
 
-  // ── Import CSV ──
-  const handleImportFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      try {
-        const text = ev.target?.result as string;
-        const lines = text.split("\n").filter(l => l.trim());
-        // Skip header
-        const data = lines.slice(1).map(line => {
-          const cols = line.split(",").map(c => c.replace(/^"|"$/g, "").trim());
-          return { supplierCode: cols[0], erpCode: cols[1], description: cols[2], supplierName: cols[3] };
-        }).filter(m => m.supplierCode && m.erpCode);
-        if (data.length === 0) { toast.error("No valid mappings found in CSV"); return; }
-        importMut.mutate({ mappings: data });
-      } catch { toast.error("Failed to parse CSV file"); }
-    };
-    reader.readAsText(file);
-    e.target.value = "";
+  const importFile = async (file: File) => {
+    try {
+      const t = await readTable(file);
+      const col = guessColumns(t.headers, {
+        supplierCode: ["κωδικός προμηθευτή", "supplier code"], erpCode: ["κωδικός erp", "erp code"],
+        supplierVat: ["αφμ προμηθευτή", "αφμ", "supplier vat", "vat number", "tax id"],
+        description: ["περιγραφή", "description"], supplierName: ["προμηθευτής", "supplier", "supplier name"],
+      });
+      if (col.erpCode === undefined || (col.supplierName === undefined && col.supplierVat === undefined))
+        throw new Error("The file needs the columns Supplier code, ERP code, and Supplier or ΑΦΜ.");
+      const at = (r: string[], i?: number) => (i === undefined ? undefined : r[i]);
+      importMut.mutate({ rows: t.rows.map(({ row, cells: r }) => ({
+        row, supplierCode: at(r, col.supplierCode), erpCode: at(r, col.erpCode), description: at(r, col.description),
+        supplierName: at(r, col.supplierName), supplierVat: at(r, col.supplierVat),
+      })) });
+    } catch (e: any) { toast.error(e.message); }
   };
 
   const handleDelete = () => {
     if (!deleteTarget) return;
     if (deleteTarget.type === "mapping") deleteMappingMut.mutate({ id: deleteTarget.id });
-    else deleteRuleMut.mutate({ id: deleteTarget.id });
+    else deleteRuleMut.mutate({ id: deleteTarget.id, status: "deleted" });
   };
 
   const SortBtn = ({ field, children }: { field: string; children: React.ReactNode }) => (
@@ -154,13 +158,13 @@ export default function KnowledgeBase() {
           <div className="flex items-center justify-between">
             <div>
               <h1 className="text-xl font-bold tracking-tight text-slate-900">Knowledge Base</h1>
-              <p className="text-sm text-slate-500 mt-0.5">Supplier-product mappings, learned transformation rules, and supplier directory</p>
+              <p className="text-sm text-slate-500 mt-0.5">What each supplier calls your products. New invoices look here first.</p>
             </div>
             <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" className="text-xs h-8 gap-1.5" onClick={exportCSV}>
-                <Download className="h-3.5 w-3.5" /> Export CSV
+              <Button variant="outline" size="sm" className="text-xs h-8 gap-1.5" onClick={exportExcel}>
+                <Download className="h-3.5 w-3.5" /> Export Excel
               </Button>
-              <Button variant="outline" size="sm" className="text-xs h-8 gap-1.5" onClick={() => setImportOpen(true)}>
+              <Button variant="outline" size="sm" className="text-xs h-8 gap-1.5" onClick={() => { setImportResult(null); setImportOpen(true); }}>
                 <FileUp className="h-3.5 w-3.5" /> Import
               </Button>
             </div>
@@ -169,8 +173,8 @@ export default function KnowledgeBase() {
           {/* Stats */}
           <div className="grid grid-cols-3 gap-4">
             {[
-              { icon: Link2, label: "Product Mappings", value: stats?.mappings ?? "—", color: "blue" },
-              { icon: GitBranch, label: "Transformation Rules", value: stats?.rules ?? "—", color: "emerald" },
+              { icon: Link2, label: "Supplier codes", value: stats?.mappings ?? "—", color: "blue" },
+              { icon: GitBranch, label: "Learned rules", value: stats?.rules ?? "—", color: "emerald" },
               { icon: Users, label: "Known Suppliers", value: stats?.suppliers ?? "—", color: "violet" },
             ].map(s => (
                 <Card key={s.label} className="shadow-none border-slate-200">
@@ -211,7 +215,7 @@ export default function KnowledgeBase() {
                 <Tabs value={tab} onValueChange={setTab}>
                   <TabsList className="h-8">
                     <TabsTrigger value="mappings" className="text-xs px-3 h-7">
-                      <Link2 className="h-3 w-3 mr-1.5" />Mappings ({filteredMappings.length})
+                      <Link2 className="h-3 w-3 mr-1.5" />Supplier codes ({filteredMappings.length})
                     </TabsTrigger>
                     <TabsTrigger value="rules" className="text-xs px-3 h-7">
                       <GitBranch className="h-3 w-3 mr-1.5" />Rules ({filteredRules.length})
@@ -232,8 +236,8 @@ export default function KnowledgeBase() {
                     ) : filteredMappings.length === 0 ? (
                         <div className="flex flex-col items-center py-16 text-slate-400">
                           <Database className="h-8 w-8 mb-2" />
-                          <p className="text-sm font-medium">No mappings found</p>
-                          <p className="text-xs mt-1">{search ? "Try a different search term" : "Mappings are created when you confirm product matches on invoices"}</p>
+                          <p className="text-sm font-medium">No supplier codes yet</p>
+                          <p className="text-xs mt-1">{search ? "Try a different search term" : "Choose a product for an invoice line and it is remembered here"}</p>
                         </div>
                     ) : (
                         <Table>
@@ -243,7 +247,7 @@ export default function KnowledgeBase() {
                               <TableHead className="text-xs w-[140px]"><SortBtn field="erpCode">ERP Code</SortBtn></TableHead>
                               <TableHead className="text-xs">Description</TableHead>
                               <TableHead className="text-xs w-[160px]"><SortBtn field="supplierName">Supplier</SortBtn></TableHead>
-                              <TableHead className="text-xs w-[70px] text-center">Confidence</TableHead>
+                              <TableHead className="text-xs">Our product</TableHead>
                               <TableHead className="text-xs w-[50px] text-center"><SortBtn field="usageCount">Uses</SortBtn></TableHead>
                               <TableHead className="text-xs w-[90px]"><SortBtn field="lastUsed">Last Used</SortBtn></TableHead>
                               <TableHead className="text-xs w-[70px]" />
@@ -252,17 +256,11 @@ export default function KnowledgeBase() {
                           <TableBody>
                             {filteredMappings.slice(0, 200).map((m: any) => (
                                 <TableRow key={m.id} className="group">
-                                  <TableCell className="font-mono text-xs font-semibold text-slate-800">{m.supplierCode}</TableCell>
-                                  <TableCell className="font-mono text-xs font-bold text-blue-700">{m.erpCode}</TableCell>
+                                  <TableCell className="font-mono text-xs font-semibold text-slate-800">{m.supplierCode || <span className="font-sans font-normal text-slate-400">no code, by description</span>}</TableCell>
+                                  <TableCell className="font-mono text-xs font-bold text-blue-700">{m.erpCode}{!m.usable && <span className="block font-sans text-[11px] font-normal text-amber-700">not in your active products</span>}</TableCell>
                                   <TableCell className="text-xs text-slate-600 max-w-[250px] truncate">{m.description || "—"}</TableCell>
                                   <TableCell className="text-xs text-slate-500 truncate">{m.supplierName || "—"}</TableCell>
-                                  <TableCell className="text-center">
-                                    <Badge variant="outline" className={`text-[10px] px-1.5 ${
-                                        Number(m.confidence) >= 90 ? "border-emerald-200 text-emerald-700 bg-emerald-50" :
-                                            Number(m.confidence) >= 70 ? "border-blue-200 text-blue-700 bg-blue-50" :
-                                                "border-amber-200 text-amber-700 bg-amber-50"
-                                    }`}>{m.confidence}%</Badge>
-                                  </TableCell>
+                                  <TableCell className="text-xs text-slate-600 max-w-[220px] truncate">{m.productName || "—"}</TableCell>
                                   <TableCell className="text-xs text-center text-slate-500">{m.usageCount}</TableCell>
                                   <TableCell className="text-xs text-slate-400">{fmtDate(m.lastUsed)}</TableCell>
                                   <TableCell>
@@ -290,8 +288,8 @@ export default function KnowledgeBase() {
                     ) : filteredRules.length === 0 ? (
                         <div className="flex flex-col items-center py-16 text-slate-400">
                           <GitBranch className="h-8 w-8 mb-2" />
-                          <p className="text-sm font-medium">No transformation rules</p>
-                          <p className="text-xs mt-1">Rules are auto-created after 3+ consistent corrections for the same pattern</p>
+                          <p className="text-sm font-medium">No rules yet</p>
+                          <p className="text-xs mt-1">Rules appear when several of your choices follow the same pattern</p>
                         </div>
                     ) : (
                         <Table>
@@ -315,7 +313,7 @@ export default function KnowledgeBase() {
                                   <TableRow key={r.id} className="group">
                                     <TableCell>
                                       <Badge variant="outline" className="text-[10px] font-medium">
-                                        {(r.ruleType || "").replace(/_/g, " ")}
+                                        {r.ruleType === "regex_pattern" ? "replace the front" : (r.ruleType || "").replace(/_/g, " ")}
                                       </Badge>
                                     </TableCell>
                                     <TableCell>
@@ -555,7 +553,7 @@ export default function KnowledgeBase() {
         <Dialog open={!!editMapping} onOpenChange={(open) => { if (!open) setEditMapping(null); }}>
           <DialogContent className="max-w-md">
             <DialogHeader>
-              <DialogTitle className="text-base">Edit Mapping</DialogTitle>
+              <DialogTitle className="text-base">Change the product</DialogTitle>
               <DialogDescription className="text-xs">
                 {editMapping?.supplierCode} → {editMapping?.erpCode}
               </DialogDescription>
@@ -564,24 +562,18 @@ export default function KnowledgeBase() {
                 <div className="space-y-3 pt-2">
                   <div>
                     <label className="text-xs font-medium text-slate-600 mb-1 block">ERP Code</label>
-                    <Input value={editMapping.erpCode} className="text-xs font-mono h-9"
-                           onChange={(e) => setEditMapping({ ...editMapping, erpCode: e.target.value })} />
+                    <ProductPicker value={editMapping.erpCode} onPick={erpCode => setEditMapping({ ...editMapping, erpCode })} />
                   </div>
                   <div>
                     <label className="text-xs font-medium text-slate-600 mb-1 block">Description</label>
                     <Input value={editMapping.description || ""} className="text-xs h-9"
                            onChange={(e) => setEditMapping({ ...editMapping, description: e.target.value })} />
                   </div>
-                  <div>
-                    <label className="text-xs font-medium text-slate-600 mb-1 block">Price</label>
-                    <Input value={editMapping.price || ""} className="text-xs font-mono h-9"
-                           onChange={(e) => setEditMapping({ ...editMapping, price: e.target.value })} />
-                  </div>
                   <div className="flex justify-end gap-2 pt-2">
                     <Button variant="outline" size="sm" className="text-xs h-8" onClick={() => setEditMapping(null)}>Cancel</Button>
                     <Button size="sm" className="text-xs h-8 bg-primary hover:bg-primary/90"
                             disabled={updateMappingMut.isPending}
-                            onClick={() => updateMappingMut.mutate({ id: editMapping.id, erpCode: editMapping.erpCode, description: editMapping.description, price: editMapping.price })}>
+                            onClick={() => updateMappingMut.mutate({ id: editMapping.id, erpCode: editMapping.erpCode, description: editMapping.description || undefined })}>
                       {updateMappingMut.isPending ? "Saving..." : "Save Changes"}
                     </Button>
                   </div>
@@ -595,7 +587,7 @@ export default function KnowledgeBase() {
           <DialogContent className="max-w-sm">
             <DialogHeader>
               <DialogTitle className="text-base flex items-center gap-2">
-                <AlertCircle className="h-4 w-4 text-red-500" /> Delete {deleteTarget?.type}?
+                <AlertCircle className="h-4 w-4 text-red-500" /> Delete this {deleteTarget?.type === "rule" ? "rule" : "supplier code"}?
               </DialogTitle>
               <DialogDescription className="text-xs">
                 This will permanently remove: <span className="font-mono font-semibold">{deleteTarget?.label}</span>
@@ -616,23 +608,17 @@ export default function KnowledgeBase() {
         <Dialog open={importOpen} onOpenChange={setImportOpen}>
           <DialogContent className="max-w-md">
             <DialogHeader>
-              <DialogTitle className="text-base">Import Mappings</DialogTitle>
+              <DialogTitle className="text-base">Import supplier codes</DialogTitle>
               <DialogDescription className="text-xs">
-                Upload a CSV file with columns: Supplier Code, ERP Code, Description, Supplier Name
+                Columns: Supplier code, ERP code, Description, Supplier, ΑΦΜ. The ERP codes must already be in your product list.
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-3 pt-2">
-              <div className="border-2 border-dashed border-slate-200 rounded-lg p-8 text-center hover:border-blue-300 transition-colors cursor-pointer"
-                   onClick={() => fileRef.current?.click()}>
-                <FileUp className="h-8 w-8 mx-auto text-slate-300 mb-2" />
-                <p className="text-sm font-medium text-slate-600">Click to select CSV file</p>
-                <p className="text-xs text-slate-400 mt-1">Format: supplier_code, erp_code, description, supplier_name</p>
-              </div>
-              <input ref={fileRef} type="file" accept=".csv,.txt" className="hidden" onChange={handleImportFile} />
-              {importMut.isPending && (
-                  <div className="flex items-center gap-2 text-xs text-blue-600">
-                    <div className="animate-spin rounded-full h-3 w-3 border-2 border-blue-500 border-t-transparent" />
-                    Importing...
+              <DropFile onFile={importFile} busy={importMut.isPending} hint="An exported file can be changed and imported again" />
+              {importResult && (
+                  <div className="text-sm">
+                    <p>{importResult.saved} saved{importResult.problemCount > 0 && `, ${importResult.problemCount} left out:`}</p>
+                    <ul className="max-h-40 overflow-auto text-amber-800">{importResult.problems.map((x, i) => <li key={i}>Row {x.row}: {x.reason}</li>)}</ul>
                   </div>
               )}
             </div>

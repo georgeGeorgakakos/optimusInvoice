@@ -83,13 +83,11 @@ export async function processInvoiceById(
         createInvoiceLineItem,
         deleteLineItemsByInvoiceId,
         getUserConfiguration,
-        updateLineItemMatch,
         updateInvoiceDocumentType,
         setInvoiceEngine,          // NEW (records which engine ran)
     } = await import("./invoiceDb");
-    const { classifyAndExtract, matchProduct } = await import(
-        "./python-integration"
-        );
+    const { classifyAndExtract } = await import("./python-integration");
+    const { matchInvoice, supplierOfInvoice } = await import("./matchingDb");
 
     const invoice = await getInvoiceById(invoiceId);
     if (!invoice || invoice.userId !== userId) {
@@ -402,6 +400,11 @@ export async function processInvoiceById(
                 JSON.stringify(extractedDataJson)
             );
 
+            // Which supplier is it? The remembered codes are kept per supplier.
+            invoice.supplierId = await supplierOfInvoice({
+                id: invoiceId, supplierId: invoice.supplierId, extractedData: JSON.stringify(extractedDataJson),
+            });
+
             // ── Auto-enrich supplier record with issuer data ───────────────
             // If the extraction found a richer issuer object, update the
             // suppliers table so the Knowledge Base shows full details.
@@ -444,29 +447,14 @@ export async function processInvoiceById(
                 console.warn("[Supplier enrich] Non-fatal:", enrichErr);
             }
 
-            // Get user settings for auto-accept threshold
-            const userConfig = await getUserConfiguration(userId);
-            let autoAcceptThreshold = 90;
-            try {
-                if (userConfig?.settingsJson) {
-                    const settings = JSON.parse(userConfig.settingsJson);
-                    if (settings.autoAcceptThreshold !== undefined) {
-                        autoAcceptThreshold = Number(settings.autoAcceptThreshold);
-                    }
-                }
-            } catch {}
-
-            // Create line items and get ML product matches
-            const lineItemsWithMatches = [];
+            // Save the lines, then match them together against the product list
+            const savedLines: { lineItemId: number; item: any }[] = [];
             const lineItems = Array.isArray(extractionResult.lineItems)
                 ? extractionResult.lineItems
                 : [];
-            let autoAcceptedCount = 0;
             let lineNum = 0;
-            const totalLines = lineItems.length;
             for (const item of lineItems) {
                 lineNum++;
-                await report(`Matching line items (${lineNum}/${totalLines})`);
                 const netAmt = item.totalPrice || 0;
 
                 // VAT handling — extract-FIRST policy.
@@ -521,41 +509,19 @@ export async function processInvoiceById(
                     matchStatus: "pending",
                 });
 
-                const matchResult = await matchProduct(
-                    item.supplierCode,
-                    item.description,
-                    extractionResult.supplier?.name || "Unknown",
-                    5
-                );
-
-                if (matchResult.matches?.length > 0) {
-                    const topMatch = matchResult.matches[0];
-                    if (topMatch.confidence >= autoAcceptThreshold) {
-                        await updateLineItemMatch(
-                            lineItemId,
-                            topMatch.erpCode,
-                            "matched",
-                            topMatch.confidence.toString()
-                        );
-                        autoAcceptedCount++;
-                        console.log(
-                            `[ML] Auto-accepted: ${item.supplierCode} -> ${topMatch.erpCode} (${topMatch.confidence}% >= ${autoAcceptThreshold}%)`
-                        );
-                    }
-                }
-
-                lineItemsWithMatches.push({
-                    lineItemId,
-                    ...item,
-                    matches: matchResult.matches,
-                });
+                savedLines.push({ lineItemId, item });
             }
 
-            if (autoAcceptedCount > 0) {
-                console.log(
-                    `[ML] Auto-accepted ${autoAcceptedCount}/${lineItems.length} line items`
-                );
-            }
+            await report("Matching products");
+            const matched = new Map((await matchInvoice(invoiceId, userId)).map(m => [m.lineId, m]));
+            const lineItemsWithMatches = savedLines.map(({ lineItemId, item }) => ({
+                lineItemId,
+                ...item,
+                erpCode: matched.get(lineItemId)?.accepted?.erpCode ?? null,
+                matches: matched.get(lineItemId)?.matches ?? [],
+            }));
+            const autoAcceptedCount = [...matched.values()].filter(m => m.accepted).length;
+            console.log(`[Match] ${autoAcceptedCount} of ${lineItems.length} lines matched automatically`);
 
             await import("fs/promises").then(fs =>
                 fs.unlink(tempPath).catch(() => {})

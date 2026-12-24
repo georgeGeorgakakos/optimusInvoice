@@ -10,6 +10,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { trpc } from "@/lib/trpc";
+import { useProductsChanged } from "@/components/products/ProductsTable";
+import { tellChoice } from "@/components/products/WaitingLines";
 import DuplicateNotice, { useDuplicates } from "@/components/DuplicateNotice";
 import { savedClerkName } from "@/lib/clerkName";
 import { getProcessingTiming, fmtDuration, durationTone } from "@/lib/processingTime";
@@ -218,10 +220,10 @@ const TRANSLATIONS = {
     qty:              "Qty",
     price:            "Price",
     net:              "Net",
-    mlSuggestedMatches:"ML Suggested Matches",
-    runningMl:        "Running ML matching...",
-    mlUnavailable:    "ML matching unavailable. Use search or manual entry.",
-    noMlMatches:      "No ML matches found for this product",
+    mlSuggestedMatches:"Suggestions",
+    runningMl:        "Looking in your product list...",
+    mlUnavailable:    "No suggestions right now. Use search or enter the code.",
+    noMlMatches:      "No similar product in your list",
     orSearch:         "or search",
     searchProducts:   "Search Products",
     searchPlaceholder:"Search ERP code or description...",
@@ -410,10 +412,10 @@ const TRANSLATIONS = {
     qty:              "Ποσότητα",
     price:            "Τιμή",
     net:              "Αξία",
-    mlSuggestedMatches:"Προτεινόμενες ML Αντιστοιχίες",
-    runningMl:        "Εκτέλεση ML matching...",
-    mlUnavailable:    "Το ML matching δεν είναι διαθέσιμο. Χρησιμοποίησε αναζήτηση ή χειροκίνητη εισαγωγή.",
-    noMlMatches:      "Δεν βρέθηκαν ML αντιστοιχίες για αυτό το προϊόν",
+    mlSuggestedMatches:"Προτάσεις",
+    runningMl:        "Αναζήτηση στη λίστα προϊόντων...",
+    mlUnavailable:    "Δεν υπάρχουν προτάσεις τώρα. Χρησιμοποίησε αναζήτηση ή γράψε τον κωδικό.",
+    noMlMatches:      "Δεν υπάρχει παρόμοιο προϊόν στη λίστα",
     orSearch:         "ή αναζήτηση",
     searchProducts:   "Αναζήτηση Προϊόντων",
     searchPlaceholder:"Αναζήτηση κωδικού ERP ή περιγραφής...",
@@ -765,12 +767,7 @@ export default function InvoiceDetail() {
   const isNonInvoiceDoc = !INVOICE_LIKE_TYPES.has(docType);
 
   const matchQuery = trpc.products.match.useQuery(
-      {
-        supplierName:  extractedData.supplierName || "Unknown",
-        supplierCode:  selectedLineItem?.supplierCode || "",
-        description:   selectedLineItem?.description || "",
-        topN: 5,
-      },
+      { lineItemId: selectedLineItem?.id ?? 0 },
       { enabled: !!selectedLineItem && showMatchDialog }
   );
   const searchResults = trpc.products.search.useQuery(
@@ -781,6 +778,7 @@ export default function InvoiceDetail() {
   useEffect(() => {
     if (!showMatchDialog) {
       setShowManualInput(false);
+      setUnknownCode("");
       setManualErpCode("");
       setSearchQuery("");
       setIsSearching(false);
@@ -800,29 +798,18 @@ export default function InvoiceDetail() {
     }
   };
 
-  const handleSelectMatch = async (
-      lineItem: any,
-      match: { erpCode: string; confidence: number; method?: string }
-  ) => {
+  // A typed code that is not in the product list is added only after a second click.
+  const [unknownCode, setUnknownCode] = useState("");
+  const productsChanged = useProductsChanged();
+  const handleSelectMatch = async (lineItem: any, erpCode: string) => {
     try {
-      const result = await confirmMatchMutation.mutateAsync({
-        lineItemId:   lineItem.id,
-        erpCode:      match.erpCode,
-        supplierName: extractedData.supplierName || "Unknown",
-        supplierCode: lineItem.supplierCode,
-        description:  lineItem.description,
-        confidence:   match.confidence.toString(),
-      });
-      toast.success("Match Confirmed", {
-        description: result.message || `${lineItem.supplierCode} → ${match.erpCode}`,
-      });
-      if (result.pattern)
-        toast.success("Rule Learned!", {
-          description: `${result.pattern.type} pattern at ${result.pattern.confidence}%`,
-        });
+      const result = await confirmMatchMutation.mutateAsync({ lineItemId: lineItem.id, erpCode, addToList: unknownCode === erpCode });
+      if (!result.ok) { setUnknownCode(erpCode); return; }
+      tellChoice(result);
       setShowMatchDialog(false);
       setSelectedLineItem(null);
       refetch();
+      productsChanged();
     } catch (error: any) {
       toast.error("Failed", { description: error.message });
     }
@@ -833,11 +820,7 @@ export default function InvoiceDetail() {
       toast.error(t("enterErp"));
       return;
     }
-    await handleSelectMatch(lineItem, {
-      erpCode:    manualErpCode.trim(),
-      confidence: 100,
-      method:     "manual",
-    });
+    await handleSelectMatch(lineItem, manualErpCode.trim());
   };
 
   const handleDelete = async () => {
@@ -890,13 +873,6 @@ export default function InvoiceDetail() {
   const matchProgress = totalCount > 0 ? (matchedCount / totalCount) * 100 : 0;
   const mlMatches = matchQuery.data?.matches || [];
 
-  const getMethodLabel = (m: string) =>
-      ({
-        exact:   "Exact historical",
-        fuzzy:   "Fuzzy match",
-        tfidf:   "Description similarity",
-        pattern: "Learned rule",
-      })[m] || m;
   const getConfBadge = (c: number) => {
     if (c >= 90) return <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">{c}%</span>;
     if (c >= 70) return <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 border border-blue-200">{c}%</span>;
@@ -2118,7 +2094,9 @@ export default function InvoiceDetail() {
                                     <div className="flex flex-col items-center gap-1.5">
                                       {item.erpCode ? (
                                           <>
-                                            <span className="font-mono text-[10px] font-bold text-blue-700 bg-blue-50 px-2 py-0.5 rounded border border-blue-200">{item.erpCode}</span>
+                                            <button type="button" title={lang === "el" ? "Αλλαγή προϊόντος" : "Change the product"}
+                                                    onClick={() => { setSelectedLineItem(item); setShowMatchDialog(true); }}
+                                                    className="font-mono text-[10px] font-bold text-blue-700 bg-blue-50 hover:bg-blue-100 px-2 py-0.5 rounded border border-blue-200">{item.erpCode}</button>
                                             <StatusBadge status={item.matchStatus} confidence={item.matchConfidence} t={t} />
                                           </>
                                       ) : (
@@ -2202,14 +2180,14 @@ export default function InvoiceDetail() {
                       {mlMatches.map((match: any, idx: number) => (
                           <div key={idx}
                                className="p-3 rounded-xl border border-slate-200 hover:border-blue-300 hover:bg-blue-50/50 cursor-pointer transition-all"
-                               onClick={() => handleSelectMatch(selectedLineItem, match)}>
+                               onClick={() => handleSelectMatch(selectedLineItem, match.erpCode)}>
                             <div className="flex items-center justify-between">
                               <div>
                                 <p className="font-mono text-sm font-bold text-slate-800">{match.erpCode}</p>
-                                <p className="text-xs text-slate-400 mt-0.5">{match.description || getMethodLabel(match.method)}</p>
+                                <p className="text-xs text-slate-600 mt-0.5">{match.description}</p>
+                                <p className="text-xs text-slate-400 mt-0.5">{match.reason}</p>
                               </div>
                               <div className="flex items-center gap-2">
-                                <span className="text-[10px] text-slate-400 capitalize">{match.method}</span>
                                 {getConfBadge(Math.round(match.confidence))}
                               </div>
                             </div>
@@ -2218,7 +2196,9 @@ export default function InvoiceDetail() {
                     </div>
                 ) : (
                     <div className="p-4 rounded-xl border border-dashed border-slate-200 text-center text-xs text-slate-400">
-                      {t("noMlMatches")}
+                      {matchQuery.data?.products === 0
+                          ? <a href="/erp-model" className="underline">{lang === "el" ? "Η λίστα προϊόντων είναι κενή. Εισάγετε πρώτα τα προϊόντα του ERP." : "Your product list is empty. Import your ERP products first."}</a>
+                          : t("noMlMatches")}
                     </div>
                 )}
               </div>
@@ -2257,7 +2237,7 @@ export default function InvoiceDetail() {
                           (searchResults.data as any[]).map((p: any, i: number) => (
                               <div key={i}
                                    className="p-2 rounded-lg border border-slate-100 hover:border-blue-300 hover:bg-blue-50/50 cursor-pointer text-xs transition-all"
-                                   onClick={() => handleSelectMatch(selectedLineItem, { erpCode: p.erpCode, confidence: 100, method: "manual" })}>
+                                   onClick={() => handleSelectMatch(selectedLineItem, p.erpCode)}>
                                 <span className="font-mono font-bold">{p.erpCode}</span>
                                 {p.description && <span className="text-slate-400 ml-2">- {p.description}</span>}
                               </div>
@@ -2295,10 +2275,15 @@ export default function InvoiceDetail() {
                               onClick={() => handleManualConfirm(selectedLineItem)}
                               disabled={!manualErpCode.trim() || confirmMatchMutation.isPending}>
                         {confirmMatchMutation.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : (
-                            <><CheckCircle2 className="mr-1 h-3.5 w-3.5" />{t("confirm")}</>
+                            <><CheckCircle2 className="mr-1 h-3.5 w-3.5" />{unknownCode && unknownCode === manualErpCode.trim() ? (lang === "el" ? "Προσθήκη και χρήση" : "Add it and use it") : t("confirm")}</>
                         )}
                       </Button>
                     </div>
+                    {unknownCode && unknownCode === manualErpCode.trim() && (
+                        <p className="text-xs text-amber-800">
+                          {lang === "el" ? `Ο κωδικός ${unknownCode} δεν υπάρχει στη λίστα προϊόντων. Ελέγξτε τον ή προσθέστε τον.` : `${unknownCode} is not in your product list. Check the code, or add it as a new product.`}
+                        </p>
+                    )}
                   </div>
               )}
             </div>
