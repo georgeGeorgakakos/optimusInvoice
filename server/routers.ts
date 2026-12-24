@@ -4,6 +4,7 @@ import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, protectedProcedure, router } from "./_core/trpc";
 import { clientProfileRouter } from "./clientProfileRouter";
 import { vlmRouter } from "./vlmRouter";
+import { layoutTemplateRouter } from "./layoutTemplateRouter";
 import {
     writeExtraction,
     listExtractions,
@@ -11,13 +12,11 @@ import {
     deleteExtraction,
 } from "./extractionExporter";
 // ─────────────────────────────────────────────────────────────────────────────
-// QUEUE EDIT 1: tryPushToOptimusDb + the full extraction pipeline now live in
-// invoiceProcessor.ts (shared by the background worker and this router). We
-// import tryPushToOptimusDb from there instead of defining a second copy here.
-// processInvoiceById is the moved pipeline — not called directly by the router
-// anymore (the worker calls it), but imported so the module is wired in one place.
+// The extraction pipeline lives in invoiceProcessor.ts and is run by the
+// background worker (queueWorker.ts), not by this router.
 // ─────────────────────────────────────────────────────────────────────────────
-import { tryPushToOptimusDb } from "./invoiceProcessor";
+import { assertNotDuplicate, clerkName, locationsRouter } from "./locationsRouter";
+import { approveAndShare } from "./sharedInvoices";
 
 export const appRouter = router({
     // if you need to use socket.io, read and register route in server/_core/index.ts, all api should start with '/api/' so that the gateway can route correctly
@@ -35,6 +34,8 @@ export const appRouter = router({
 
     clientProfile: clientProfileRouter,
     vlm: vlmRouter,
+    layoutTemplates: layoutTemplateRouter,
+    locations: locationsRouter,
 
     // ─── Extractions: list, view, delete, manually re-export the JSON dumps ──
     // Files live on disk under EXTRACTIONS_DIR (default ./extractions/).
@@ -904,7 +905,11 @@ export const appRouter = router({
         createInvoice: protectedProcedure
             .input((val: unknown) => {
                 if (typeof val === "object" && val !== null && "invoiceId" in val) {
-                    return { invoiceId: Number((val as any).invoiceId) };
+                    return {
+                        invoiceId: Number((val as any).invoiceId),
+                        clerk: (val as any).clerk as unknown,
+                        allowDuplicate: (val as any).allowDuplicate === true,
+                    };
                 }
                 throw new Error("Invalid input");
             })
@@ -921,6 +926,9 @@ export const appRouter = router({
                 if (!invoice || invoice.userId !== ctx.user.id) {
                     throw new Error("Invoice not found");
                 }
+
+                // Do not post an invoice that another location already approved.
+                await assertNotDuplicate(input.invoiceId, input.allowDuplicate);
 
                 const lineItems = await getLineItemsByInvoiceId(input.invoiceId);
 
@@ -968,6 +976,10 @@ export const appRouter = router({
 
                 if (result.success) {
                     await updateInvoiceStatus(input.invoiceId, "completed");
+                    // Posting to the ERP is an approval too. Keep the first approver.
+                    if (!invoice.approvedAt) {
+                        await approveAndShare(input.invoiceId, clerkName(ctx.user, input.clerk));
+                    }
                     return {
                         success: true,
                         message: "Invoice created successfully in Softone ERP",
@@ -1325,6 +1337,8 @@ export const appRouter = router({
                 invoiceId: Number((val as any).invoiceId),
                 status: String((val as any).status) as "approved" | "rejected",
                 comment: String((val as any).comment || ""),
+                clerk: (val as any).clerk as unknown,
+                allowDuplicate: (val as any).allowDuplicate === true,
             }))
             .mutation(async ({ input, ctx }) => {
                 const {
@@ -1333,6 +1347,9 @@ export const appRouter = router({
                     getInvoiceById,
                     updateInvoiceStatus,
                 } = await import("./invoiceDb");
+                if (input.status === "approved") {
+                    await assertNotDuplicate(input.invoiceId, input.allowDuplicate);
+                }
                 await decideApproval(input.approvalId, input.status, input.comment);
 
                 const invoice = await getInvoiceById(input.invoiceId);
@@ -1352,8 +1369,7 @@ export const appRouter = router({
                 // Auto-complete invoice on approval
                 if (input.status === "approved") {
                     await updateInvoiceStatus(input.invoiceId, "completed");
-                    // Also push to OptimusDB
-                    tryPushToOptimusDb(input.invoiceId, ctx.user.id).catch(() => {});
+                    await approveAndShare(input.invoiceId, clerkName(ctx.user, input.clerk));
                 }
 
                 return { success: true, status: input.status };
@@ -1406,138 +1422,6 @@ export const appRouter = router({
             }),
     }),
 
-    // OptimusDB Catalog Integration
-    optimusDb: router({
-        testConnection: protectedProcedure.mutation(async ({ ctx }) => {
-            const { getUserConfiguration } = await import("./invoiceDb");
-            const config = await getUserConfiguration(ctx.user.id);
-            if (!config?.settingsJson) throw new Error("OptimusDB not configured");
-
-            let settings: any = {};
-            try {
-                settings = JSON.parse(config.settingsJson);
-            } catch {}
-
-            if (!settings.optimusDbApiUrl)
-                throw new Error(
-                    "OptimusDB API URL is required. Configure it in Settings."
-                );
-
-            const { createOptimusDbClient } = await import("./optimusDbClient");
-            const client = createOptimusDbClient({
-                apiUrl: settings.optimusDbApiUrl,
-                authToken: settings.optimusDbAuthToken,
-                catalogName: settings.optimusDbCatalog || "invoices",
-                nodeId: settings.optimusDbNodeId,
-            });
-
-            return client.testConnection();
-        }),
-
-        pushInvoice: protectedProcedure
-            .input((val: unknown) => ({ invoiceId: Number((val as any).invoiceId) }))
-            .mutation(async ({ input, ctx }) => {
-                const {
-                    getInvoiceById,
-                    getLineItemsByInvoiceId,
-                    getUserConfiguration,
-                } = await import("./invoiceDb");
-                const { createOptimusDbClient, buildInvoiceMetadata } = await import(
-                    "./optimusDbClient"
-                    );
-
-                const invoice = await getInvoiceById(input.invoiceId);
-                if (!invoice) throw new Error("Invoice not found");
-
-                const config = await getUserConfiguration(ctx.user.id);
-                if (!config?.settingsJson) throw new Error("OptimusDB not configured");
-
-                let settings: any = {};
-                try {
-                    settings = JSON.parse(config.settingsJson);
-                } catch {}
-                if (!settings.optimusDbApiUrl)
-                    throw new Error("OptimusDB API URL not set");
-
-                const client = createOptimusDbClient({
-                    apiUrl: settings.optimusDbApiUrl,
-                    authToken: settings.optimusDbAuthToken,
-                    catalogName: settings.optimusDbCatalog || "invoices",
-                    nodeId: settings.optimusDbNodeId,
-                });
-
-                const lineItems = await getLineItemsByInvoiceId(invoice.id);
-                let extractedData: any = {};
-                try {
-                    extractedData = JSON.parse(invoice.extractedData || "{}");
-                } catch {}
-
-                const metadata = buildInvoiceMetadata(
-                    invoice,
-                    extractedData,
-                    lineItems,
-                    {
-                        name: extractedData?.supplier?.name,
-                        taxId: extractedData?.supplier?.taxId,
-                    }
-                );
-
-                return client.pushInvoice(metadata);
-            }),
-
-        // Push all completed invoices to OptimusDB
-        pushAll: protectedProcedure.mutation(async ({ ctx }) => {
-            const {
-                getInvoicesByUserId,
-                getLineItemsByInvoiceId,
-                getUserConfiguration,
-            } = await import("./invoiceDb");
-            const { createOptimusDbClient, buildInvoiceMetadata } = await import(
-                "./optimusDbClient"
-                );
-
-            const config = await getUserConfiguration(ctx.user.id);
-            if (!config?.settingsJson) throw new Error("OptimusDB not configured");
-
-            let settings: any = {};
-            try {
-                settings = JSON.parse(config.settingsJson);
-            } catch {}
-            if (!settings.optimusDbApiUrl)
-                throw new Error("OptimusDB API URL not set");
-
-            const client = createOptimusDbClient({
-                apiUrl: settings.optimusDbApiUrl,
-                authToken: settings.optimusDbAuthToken,
-                catalogName: settings.optimusDbCatalog || "invoices",
-                nodeId: settings.optimusDbNodeId,
-            });
-
-            const invoices = await getInvoicesByUserId(ctx.user.id);
-            const completed = invoices.filter((i: any) => i.status === "completed");
-
-            let pushed = 0,
-                failed = 0;
-            for (const inv of completed) {
-                const lineItems = await getLineItemsByInvoiceId(inv.id);
-                let extractedData: any = {};
-                try {
-                    extractedData = JSON.parse(inv.extractedData || "{}");
-                } catch {}
-
-                const metadata = buildInvoiceMetadata(inv, extractedData, lineItems, {
-                    name: extractedData?.supplier?.name,
-                    taxId: extractedData?.supplier?.taxId,
-                });
-
-                const result = await client.pushInvoice(metadata);
-                if (result.success) pushed++;
-                else failed++;
-            }
-
-            return { success: true, total: completed.length, pushed, failed };
-        }),
-    }),
 });
 
 export type AppRouter = typeof appRouter;

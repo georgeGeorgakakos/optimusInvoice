@@ -122,6 +122,14 @@ export const invoices = mysqlTable("invoices", {
   // user sees each stage, which engine ran, and WHY a route was chosen — live.
   // Distinct from `progress` (a single human-readable line); this is the full trace.
   processingSteps: text("processingSteps"),
+
+  // ── Sharing with other locations (server/sharedInvoices.ts) ───────────────
+  approvedAt: timestamp("approvedAt"),
+  approvedBy: varchar("approvedBy", { length: 128 }),
+  // Set once the invoice is in the replicated OptimusDB store. An approved
+  // invoice without it is waiting, and the background sync tries again.
+  sharedAt: timestamp("sharedAt"),
+  shareError: text("shareError"),
 });
 
 export type Invoice = typeof invoices.$inferSelect;
@@ -265,3 +273,25 @@ export const approvals = mysqlTable("approvals", {
 });
 
 export type Approval = typeof approvals.$inferSelect;
+
+/**
+ * Supplier layout templates (Template Studio) - where each column of a
+ * supplier's invoice is printed, confirmed by a clerk on several invoices.
+ */
+export const supplierTemplates = mysqlTable("supplierTemplates", {
+  id: int("id").autoincrement().primaryKey(),
+  supplierVat: varchar("supplierVat", { length: 16 }).notNull().unique(), // ΑΦΜ without EL, or EU VAT with prefix
+  supplierName: text("supplierName"),
+  layoutJson: text("layoutJson").notNull(), // { segments: [{label,x0,x1}], top, headings }
+  confirmedInvoiceIds: text("confirmedInvoiceIds"), // JSON array of invoice ids
+  status: mysqlEnum("status", ["learning", "active", "paused"]).default("learning").notNull(),
+  version: int("version").default(1).notNull(), // +1 when the layout changes
+  usageCount: int("usageCount").default(0).notNull(),
+  successCount: int("successCount").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  lastUsed: timestamp("lastUsed"),
+});
+
+export type SupplierTemplate = typeof supplierTemplates.$inferSelect;
+export type InsertSupplierTemplate = typeof supplierTemplates.$inferInsert;

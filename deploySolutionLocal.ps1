@@ -271,6 +271,10 @@ Copy-Item -Force "$BASE\server\python\vision_validator.py"   "$BASE\vlm-service\
 Copy-Item -Force "$BASE\server\python\mydata_fields.py"   "$BASE\vlm-service\mydata_fields.py"
 Copy-Item -Force "$BASE\server\python\client_profile.py"  "$BASE\vlm-service\client_profile.py"
 Copy-Item -Force "$BASE\server\python\dispatch_fields.py" "$BASE\vlm-service\dispatch_fields.py"
+Copy-Item -Force "$BASE\server\python\layout_template.py" "$BASE\vlm-service\layout_template.py"
+Copy-Item -Force "$BASE\server\python\layout_routes.py" "$BASE\vlm-service\layout_routes.py"
+Copy-Item -Force "$BASE\server\python\template_fields.py" "$BASE\vlm-service\template_fields.py"
+Copy-Item -Force "$BASE\server\python\geometric_columns.py" "$BASE\vlm-service\geometric_columns.py"
 # ── Verify sync ──────────────────────────────────────────────────────────────
 function Get-FileHash256 { param($path)
 return (Get-FileHash -Path $path -Algorithm SHA256).Hash
@@ -322,6 +326,18 @@ Write-Ok "Smoke tests passed"
 # container crashes at startup): app.py must call it, the module must be in the
 # build context, and vlm-service\Dockerfile must COPY it into the image.
 $dockerfileContent = Get-Content "$BASE\vlm-service\Dockerfile" -Raw
+# ── Template Studio wiring guard ─────────────────────────────────────────────
+# app.py imports these at startup: a missing file or COPY line crashes the container.
+foreach ($m in @("layout_template.py", "layout_routes.py", "template_fields.py", "geometric_columns.py")) {
+    if (-not (Test-Path "$BASE\vlm-service\$m")) {
+        Write-Fail "Template Studio: $m is missing from the vlm-service build context"; exit 1
+    }
+    if ($dockerfileContent -notmatch ('COPY\s+' + [regex]::Escape($m))) {
+        Write-Fail "vlm-service\Dockerfile does NOT 'COPY $m' — container will crash with ModuleNotFoundError"; exit 1
+    }
+}
+Write-Ok "Template Studio wired correctly (modules present, Dockerfile copies them)"
+
 if ($appContent -match 'validate_vision_extraction') {
     if (-not (Test-Path "$BASE\vlm-service\vision_validator.py")) {
         Write-Fail "app.py calls the validator but vision_validator.py is missing from the build context"; exit 1

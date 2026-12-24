@@ -49,6 +49,7 @@ export const APP_TABLES: MySqlTable[] = [
     schema.configuration,
     schema.notifications,
     schema.approvals,
+    schema.supplierTemplates,
 ];
 
 /** Columns created by invoiceDb.ensureErpProductColumns() on MySQL. */

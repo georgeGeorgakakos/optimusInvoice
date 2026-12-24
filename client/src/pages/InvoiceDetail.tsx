@@ -10,6 +10,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { trpc } from "@/lib/trpc";
+import DuplicateNotice, { useDuplicates } from "@/components/DuplicateNotice";
+import { savedClerkName } from "@/lib/clerkName";
 import { getProcessingTiming, fmtDuration, durationTone } from "@/lib/processingTime";
 import ProcessingTimeline from "@/components/ProcessingTimeline";
 import {
@@ -29,13 +31,13 @@ import {
   ZoomIn,
   ZoomOut,
   Clock,
-  Globe,
   ShieldCheck,
   XCircle,
   ChevronDown,
   ChevronUp,
   Terminal,
   Languages,
+  Columns3,
 } from "lucide-react";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { toast } from "sonner";
@@ -71,7 +73,6 @@ const TRANSLATIONS = {
     // Status banner
     matchingProgress: "Matching Progress",
     submitForApproval:"Submit for Approval",
-    pushToOptimusDb:  "Push to OptimusDB",
     pushToErp:        "Push to ERP",
     approvalHistory:  "Approval History",
     pleaseWait:       "Please wait while we process your document",
@@ -264,7 +265,6 @@ const TRANSLATIONS = {
     // Status banner
     matchingProgress: "Πρόοδος Ταυτοποίησης",
     submitForApproval:"Υποβολή για Έγκριση",
-    pushToOptimusDb:  "Αποστολή στο OptimusDB",
     pushToErp:        "Αποστολή στο ERP",
     approvalHistory:  "Ιστορικό Εγκρίσεων",
     pleaseWait:       "Παρακαλώ περιμένετε όσο επεξεργαζόμαστε το έγγραφο",
@@ -718,7 +718,8 @@ export default function InvoiceDetail() {
 
   const confirmMatchMutation  = trpc.products.confirmMatch.useMutation();
   const createInvoiceMutation = trpc.softone.createInvoice.useMutation();
-  const pushOptimusMut        = trpc.optimusDb.pushInvoice.useMutation();
+  const duplicates            = useDuplicates(Number(id) || null);
+  const { data: sharing }     = trpc.locations.settings.useQuery();
   const submitApprovalMut     = trpc.approvals.submit.useMutation();
   const { data: approvalList, refetch: refetchApprovals } =
       trpc.approvals.byInvoice.useQuery({ invoiceId: Number(id) }, { enabled: !!id });
@@ -1035,7 +1036,7 @@ export default function InvoiceDetail() {
                 <span className={`text-[10px] font-semibold px-1.5 py-0.5 rounded border ${dtLabel.bg} ${dtLabel.color}`}>
                 {dtLabel.label}
               </span>
-                {extractedData._vlm_engine && (() => {
+                {extractedData._vlm_engine && !extractedData._layout_template?.direct && !extractedData._layout_template?.auto && (() => {
                   const method   = extractedData._vlm_extraction_method || "unknown";
                   const isNative = method === "native_text";
                   const isOcr    = method === "ocr_image";
@@ -1052,8 +1053,29 @@ export default function InvoiceDetail() {
                     </span>
                   );
                 })()}
+                {extractedData._layout_template?.used && (
+                    <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded border flex items-center gap-1 bg-blue-50 text-blue-700 border-blue-200">
+                      <Columns3 className="h-3 w-3" />
+                      {extractedData._layout_template.auto
+                          ? extractedData._layout_template.direct
+                              ? `Read from the PDF in ${extractedData._layout_template.seconds} s, no model`
+                              : "Read from the PDF, header by the model"
+                          : extractedData._layout_template.direct
+                              ? `Read by template in ${extractedData._layout_template.seconds} s, no model`
+                              : "Lines read by template"}
+                    </span>
+                )}
               </p>
             </div>
+
+            {sharing?.site && invoice.approvedAt && (
+                <span title={invoice.shareError ?? undefined}
+                      className={`text-[11px] font-medium px-2.5 py-1 rounded-full border ${
+                          invoice.sharedAt ? "bg-emerald-50 text-emerald-800 border-emerald-200" : "bg-amber-50 text-amber-800 border-amber-200"
+                      }`}>
+                  {invoice.sharedAt ? "Shared with locations" : "Waiting to be shared"}
+                </span>
+            )}
 
             {/* ─── Status pill ─── */}
             <span className={`text-[11px] font-medium px-2.5 py-1 rounded-full border ${statusColors[invoice.status] || statusColors.pending}`}>
@@ -1084,6 +1106,16 @@ export default function InvoiceDetail() {
             >
               {showPreview ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
               {showPreview ? t("hidePdf") : t("previewPdf")}
+            </button>
+
+            {/* Template Studio: teach this supplier's layout */}
+            <button
+                onClick={() => setLocation(`/templates?invoice=${invoice.id}`)}
+                title="Teach the columns of this supplier's invoices"
+                className="h-8 px-3 rounded-lg flex items-center gap-1.5 border border-slate-200 text-xs font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-700 transition-colors"
+            >
+              <Columns3 className="h-3.5 w-3.5" />
+              Teach layout
             </button>
 
             {/* Process buttons */}
@@ -1236,6 +1268,8 @@ export default function InvoiceDetail() {
             );
           })()}
 
+          {!isProcessing && <DuplicateNotice invoiceId={Number(id) || null} />}
+
           {/* ═══ PDF PREVIEW ═══ */}
           {showPreview && (
               <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
@@ -1335,26 +1369,18 @@ export default function InvoiceDetail() {
 
                   {matchedCount === totalCount && (
                       <>
-                        <Button size="sm" variant="outline"
-                                onClick={async () => {
-                                  try {
-                                    const r = await pushOptimusMut.mutateAsync({ invoiceId: Number(id) });
-                                    if (r.success) toast.success("Pushed to OptimusDB!", { description: `Entry: ${r.entryId || "OK"}` });
-                                    else toast.error("Push failed", { description: r.error });
-                                  } catch (e: any) {
-                                    toast.error("OptimusDB not configured", { description: e.message });
-                                  }
-                                }}
-                                disabled={pushOptimusMut.isPending}
-                                className="text-xs h-8 shrink-0 gap-1.5">
-                          {pushOptimusMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : (
-                              <><Globe className="h-3.5 w-3.5" />{t("pushToOptimusDb")}</>
-                          )}
-                        </Button>
                         <Button size="sm"
                                 onClick={async () => {
+                                  const already = duplicates.data?.found ?? [];
+                                  if (already.length && !window.confirm(
+                                      `This invoice was already approved at ${already.map(d => d.siteName).join(", ")}. Create it in the ERP anyway?`
+                                  )) return;
                                   try {
-                                    const r = await createInvoiceMutation.mutateAsync({ invoiceId: Number(id) });
+                                    const r = await createInvoiceMutation.mutateAsync({
+                                      invoiceId: Number(id),
+                                      clerk: savedClerkName(),
+                                      allowDuplicate: already.length > 0,
+                                    });
                                     toast.success("Created in ERP!", { description: r.message });
                                     refetch();
                                   } catch (e: any) {

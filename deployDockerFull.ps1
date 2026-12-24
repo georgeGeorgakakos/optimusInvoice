@@ -405,6 +405,10 @@ Copy-Verified "$pySrc\client_profile.py"     "$BASE\vlm-service\client_profile.p
 Copy-Verified "$pySrc\dispatch_fields.py"    "$BASE\vlm-service\dispatch_fields.py"      "dispatch_fields.py"
 Copy-Verified "$pySrc\qwen3vl_engine.py"     "$BASE\vlm-service\qwen3vl_engine.py"       "qwen3vl_engine.py"
 Copy-Verified "$pySrc\qwen35_engine.py"      "$BASE\vlm-service\qwen35_engine.py"        "qwen35_engine.py"
+Copy-Verified "$pySrc\layout_template.py" "$BASE\vlm-service\layout_template.py" "layout_template.py"
+Copy-Verified "$pySrc\layout_routes.py" "$BASE\vlm-service\layout_routes.py" "layout_routes.py"
+Copy-Verified "$pySrc\template_fields.py" "$BASE\vlm-service\template_fields.py" "template_fields.py"
+Copy-Verified "$pySrc\geometric_columns.py" "$BASE\vlm-service\geometric_columns.py" "geometric_columns.py"
 # NOTE: MinerU is NOT staged into vlm-service — it lives in its own mineru-service
 # sidecar (staged in STEP 4d below). vlm-service reaches it over HTTP.
 # NOTE: paddle-ocr is likewise its own sidecar (staged in STEP 4e). vlm-service
@@ -538,6 +542,18 @@ if ($paddleSvc -notmatch "extract.pdf") {
 } else {
     Write-Ok "paddle-ocr sidecar staged (paddle-ocr-service\ — reached over HTTP at :8900; KIE via qwen35)"
 }
+
+# ── Template Studio wiring guard ─────────────────────────────────────────────
+# app.py imports these at startup: a missing file or COPY line crashes the container.
+foreach ($m in @("layout_template.py", "layout_routes.py", "template_fields.py", "geometric_columns.py")) {
+    if (-not (Test-Path "$BASE\vlm-service\$m")) {
+        Write-Fail "Template Studio: $m is missing from the vlm-service build context"; exit 1
+    }
+    if ($vlmDockerfile -notmatch ('COPY\s+' + [regex]::Escape($m))) {
+        Write-Fail "vlm-service\Dockerfile does NOT 'COPY $m' — container will crash with ModuleNotFoundError"; exit 1
+    }
+}
+Write-Ok "Template Studio wired correctly (modules present, Dockerfile copies them)"
 
 # ── Vision-validator wiring guard ────────────────────────────────────────────
 if ($appContent -match 'validate_vision_extraction') {

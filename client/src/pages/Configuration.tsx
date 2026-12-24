@@ -15,7 +15,6 @@ import {
   Brain,
   Bell,
   FileText,
-  Globe,
   Zap,
   ChevronDown,
   ChevronRight,
@@ -67,12 +66,6 @@ type SettingsState = {
   notifyOnError: boolean;
   defaultSortOrder: string;
   dashboardRefreshInterval: number;
-  // OptimusDB
-  optimusDbEnabled: boolean;
-  optimusDbApiUrl: string;
-  optimusDbAuthToken: string;
-  optimusDbCatalog: string;
-  optimusDbNodeId: string;
   // VLM / AI extraction — these drive the engine selector + service URLs
   vlmServiceUrl: string;
   vllmUrl: string;
@@ -116,11 +109,6 @@ const defaultSettings: SettingsState = {
   notifyOnError: false,
   defaultSortOrder: "newest",
   dashboardRefreshInterval: 30,
-  optimusDbEnabled: false,
-  optimusDbApiUrl: "",
-  optimusDbAuthToken: "",
-  optimusDbCatalog: "invoices",
-  optimusDbNodeId: "",
   // VLM defaults — Surya is the safe default, the rest come from saved settings
   vlmServiceUrl: "http://localhost:8300",
   vllmUrl:       "http://localhost:8200",
@@ -385,7 +373,6 @@ export default function Configuration() {
       trpc.configuration.getSettings.useQuery();
   const saveSettingsMutation = trpc.configuration.saveSettings.useMutation();
   const testMutation = trpc.softone.testConnection.useMutation();
-  const testOptimusMut = trpc.optimusDb.testConnection.useMutation();
 
   const [settings, setSettings] = useState<SettingsState>(defaultSettings);
   const [expandedErp, setExpandedErp] = useState<string | null>(null);
@@ -765,150 +752,6 @@ export default function Configuration() {
                         </div>
                     )}
                   </div>
-              )}
-            </div>
-          </div>
-
-          {/* ═══════════ SECTION: OPTIMUSDB CATALOG ═══════════ */}
-          <div className="bg-white rounded-xl border border-slate-200 overflow-hidden">
-            <SectionHeader
-                icon={Globe}
-                title="OptimusDB Catalog"
-                desc="Push processed invoices to the OptimusDB distributed data catalog"
-                color="emerald"
-            />
-            <div className="p-5 space-y-4">
-              {/* Enable toggle */}
-              <div className="flex items-center justify-between p-3 rounded-lg bg-emerald-50/50 border border-emerald-100">
-                <div>
-                  <p className="text-sm font-medium text-slate-700">
-                    Enable OptimusDB Integration
-                  </p>
-                  <p className="text-xs text-slate-400 mt-0.5">
-                    Automatically push completed invoices to the catalog
-                  </p>
-                </div>
-                <button
-                    onClick={() =>
-                        setSettings(s => ({
-                          ...s,
-                          optimusDbEnabled: !s.optimusDbEnabled,
-                        }))
-                    }
-                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors ${
-                        settings.optimusDbEnabled ? "bg-emerald-500" : "bg-slate-200"
-                    }`}
-                >
-                <span
-                    className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform shadow-sm ${
-                        settings.optimusDbEnabled
-                            ? "translate-x-6"
-                            : "translate-x-1"
-                    }`}
-                />
-                </button>
-              </div>
-
-              {settings.optimusDbEnabled && (
-                  <>
-                    <div className="grid md:grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-medium text-slate-500">
-                          API URL *
-                        </Label>
-                        <Input
-                            className="text-xs h-9 font-mono"
-                            placeholder="http://localhost:8080/api"
-                            value={settings.optimusDbApiUrl}
-                            onChange={e =>
-                                setSettings(s => ({
-                                  ...s,
-                                  optimusDbApiUrl: e.target.value,
-                                }))
-                            }
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-medium text-slate-500">
-                          Auth Token
-                        </Label>
-                        <Input
-                            className="text-xs h-9 font-mono"
-                            type="password"
-                            placeholder="Bearer token (optional)"
-                            value={settings.optimusDbAuthToken}
-                            onChange={e =>
-                                setSettings(s => ({
-                                  ...s,
-                                  optimusDbAuthToken: e.target.value,
-                                }))
-                            }
-                        />
-                      </div>
-                    </div>
-                    <div className="grid md:grid-cols-2 gap-3">
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-medium text-slate-500">
-                          Catalog Name
-                        </Label>
-                        <Input
-                            className="text-xs h-9"
-                            placeholder="invoices"
-                            value={settings.optimusDbCatalog}
-                            onChange={e =>
-                                setSettings(s => ({
-                                  ...s,
-                                  optimusDbCatalog: e.target.value,
-                                }))
-                            }
-                        />
-                      </div>
-                      <div className="space-y-1">
-                        <Label className="text-[11px] font-medium text-slate-500">
-                          Node ID
-                        </Label>
-                        <Input
-                            className="text-xs h-9 font-mono"
-                            placeholder="node-1 (optional)"
-                            value={settings.optimusDbNodeId}
-                            onChange={e =>
-                                setSettings(s => ({
-                                  ...s,
-                                  optimusDbNodeId: e.target.value,
-                                }))
-                            }
-                        />
-                      </div>
-                    </div>
-                    <Button
-                        variant="outline"
-                        size="sm"
-                        className="text-xs h-8 gap-1.5"
-                        disabled={
-                            !settings.optimusDbApiUrl || testOptimusMut.isPending
-                        }
-                        onClick={async () => {
-                          try {
-                            await saveSettingsMutation.mutateAsync(settings);
-                            const result = await testOptimusMut.mutateAsync();
-                            if (result.success)
-                              toast.success(
-                                  `OptimusDB connected! Version: ${result.version || "OK"}`
-                              );
-                            else toast.error(`Connection failed: ${result.error}`);
-                          } catch (err: any) {
-                            toast.error(err.message);
-                          }
-                        }}
-                    >
-                      {testOptimusMut.isPending ? (
-                          <Loader2 className="h-3 w-3 animate-spin" />
-                      ) : (
-                          <Zap className="h-3 w-3" />
-                      )}
-                      Test Connection
-                    </Button>
-                  </>
               )}
             </div>
           </div>

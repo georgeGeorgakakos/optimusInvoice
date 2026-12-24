@@ -14,7 +14,12 @@
  *   • anything else → Exec → { status: "success", message: "…" } (no row count)
  *   • any SQLite error → HTTP 200 with data "ERROR! #120 Failed to execute SQL statement: …"
  *
- * Used by optimusdb.integration.test.ts and the vitest.optimusdb.config.ts
+ * It also has the document commands `crudput` and `crudget` and GET agent/status.
+ * linkNodes(a, b) connects two mock nodes: documents are copied between them, SQL
+ * rows are not. A cut link is brought up to date when it is linked again. Like
+ * OrbitDB, a later document with the same `_id` replaces the earlier one.
+ *
+ * Used by optimusdb.integration.test.ts, sharedInvoices.test.ts and the vitest.optimusdb.config.ts
  * global setup. Not imported by production code.
  */
 
@@ -50,8 +55,39 @@ export interface MockOptimusDb {
     /** How many SELECTs fell back to the peer (should stay 0 with the adapter's guard). */
     peerFallbacks: number;
     statements: string[];
+    peerId: string;
+    /** Store name → `_id` → document. */
+    docs: Map<string, Map<string, Record<string, unknown>>>;
+    links: Set<MockOptimusDb>;
     close(): Promise<void>;
 }
+
+function storeDoc(node: MockOptimusDb, store: string, doc: Record<string, unknown>) {
+    if (!node.docs.has(store)) node.docs.set(store, new Map());
+    const docs = node.docs.get(store)!;
+    const old = docs.get(String(doc._id));
+    if (old && Number(old._clock) >= Number(doc._clock)) return;
+    docs.set(String(doc._id), doc);
+    for (const peer of Array.from(node.links)) storeDoc(peer, store, doc);
+}
+
+export function linkNodes(a: MockOptimusDb, b: MockOptimusDb) {
+    a.links.add(b);
+    b.links.add(a);
+    for (const [from, to] of [[a, b], [b, a]]) {
+        for (const [store, docs] of Array.from(from.docs)) {
+            for (const doc of Array.from(docs.values())) storeDoc(to, store, doc);
+        }
+    }
+}
+
+export function unlinkNodes(a: MockOptimusDb, b: MockOptimusDb) {
+    a.links.delete(b);
+    b.links.delete(a);
+}
+
+let clock = 0;
+let nodeCount = 0;
 
 export async function startMockOptimusDb(opts: { context?: string; port?: number } = {}): Promise<MockOptimusDb> {
     const context = opts.context ?? "swarmkb";
@@ -66,6 +102,13 @@ export async function startMockOptimusDb(opts: { context?: string; port?: number
     let peerFallbacks = 0;
 
     const server = http.createServer((req, res) => {
+        if (req.method === "GET" && req.url === `/${context}/agent/status`) {
+            const peers = Array.from(handle.links, l => ({ peer_id: l.peerId, connected: true }));
+            res.writeHead(200, { "Content-Type": "application/json" }).end(
+                JSON.stringify({ status: "success", agent: { peer_id: handle.peerId }, peers })
+            );
+            return;
+        }
         if (req.method !== "POST" || req.url !== `/${context}/command`) {
             res.writeHead(404).end();
             return;
@@ -82,7 +125,26 @@ export async function startMockOptimusDb(opts: { context?: string; port?: number
             }
             const send = (data: unknown) =>
                 res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify({ status: 200, data }));
-            if (payload?.method?.cmd !== "sqldml") {
+            const cmd = payload?.method?.cmd;
+            const store = String(payload?.dstype || "dsswres");
+            const criteria: Record<string, unknown>[] = payload?.criteria ?? [];
+            if (cmd === "crudput") {
+                const valid = criteria.filter(d => Object.keys(d).length);
+                if (!valid.length) return send("ERROR! #112 Failed to insert records");
+                for (const d of valid) {
+                    const _id = d._id ?? `${store}_${Date.now()}_${clock}`;
+                    storeDoc(handle, store, { ...d, _id, _created_at: new Date().toISOString(), _clock: ++clock });
+                }
+                return send("OK: Successfully inserted records");
+            }
+            if (cmd === "crudget") {
+                const where = Object.entries(criteria[0] ?? {});
+                const found = Array.from(handle.docs.get(store)?.values() ?? [])
+                    .filter(d => where.every(([k, v]) => d[k] === v))
+                    .map(({ _clock, ...d }) => d);
+                return send(found.length ? found : null); // an empty Go slice is encoded as null
+            }
+            if (cmd !== "sqldml") {
                 send("ERROR! unsupported command in mock");
                 return;
             }
@@ -125,6 +187,9 @@ export async function startMockOptimusDb(opts: { context?: string; port?: number
         peerDb,
         peerFallbacks,
         statements,
+        peerId: `QmMockPeer${++nodeCount}p${port}`,
+        docs: new Map(),
+        links: new Set(),
         close: () => new Promise<void>(r => server.close(() => r())),
     };
     return handle;

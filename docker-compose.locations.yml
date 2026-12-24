@@ -1,0 +1,85 @@
+# =============================================================================
+#  Two locations on one computer (for testing the sharing of approved invoices)
+#
+#  Location 1: the normal stack      app http://localhost:3000   node :8089
+#  Location 2: a second app and node app http://localhost:3001   node :8090
+#
+#  Used together with docker-compose.yml. Start it with Start-TwoLocations.ps1.
+#  Both locations use the same extraction service, so no model is loaded twice.
+# =============================================================================
+services:
+
+  app:
+    environment:
+      SITE_ID: "${SITE_ID:-athens}"
+      SITE_NAME: "${SITE_NAME:-Αθήνα}"
+    volumes:
+      # The app stores PDFs in /app/data/uploads. Without this mount they are
+      # lost each time the container is recreated.
+      - uploads-data:/app/data/uploads
+
+  optimusdb-2:
+    image: ${OPTIMUSDB_IMAGE:-ghcr.io/georgegeorgakakos/optimusdb:latest}
+    container_name: optimusdb-2
+    restart: unless-stopped
+    # Runs the database without its TinyLlama helper, which this app does not use.
+    # -bootstrap makes this node introduce itself to the first one.
+    command: ["/usr/local/bin/optimusdb", "-bootstrap", "optimusdb"]
+    ports:
+      - "8090:8089"
+    volumes:
+      # Each node needs its own data: a copied volume would copy the node's identity.
+      - optimusdb2-data:/root/.cache/optimusdb
+      - optimusdb2-ipfs:/root/swarmkbIpfs
+    networks:
+      - optimus
+    depends_on:
+      optimusdb:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS -X POST http://localhost:8089/swarmkb/command -H 'Content-Type: application/json' -d '{\"method\":{\"cmd\":\"sqldml\",\"argcnt\":1},\"sqldml\":\"SELECT 1 AS ok\"}' | grep -q '\"ok\"' || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 120s
+
+  app-2:
+    image: optimus-app
+    container_name: optimus-app-2
+    restart: unless-stopped
+    ports:
+      - "3001:3000"
+    environment:
+      NODE_ENV: production
+      PORT: "3000"
+      DB_BACKEND: optimusdb
+      OPTIMUSDB_URL: "http://optimusdb-2:8089"
+      OPTIMUSDB_CONTEXT: "${OPTIMUSDB_CONTEXT:-swarmkb}"
+      OPTIMUSDB_TOKEN: "${OPTIMUSDB_TOKEN:-}"
+      OPTIMUSDB_TABLE_PREFIX: "${OPTIMUSDB_TABLE_PREFIX:-oi_}"
+      SITE_ID: "${SITE2_ID:-thessaloniki}"
+      SITE_NAME: "${SITE2_NAME:-Θεσσαλονίκη}"
+      VLM_SERVICE_URL: "http://vlm:8100"
+      JWT_SECRET: "${JWT_SECRET:-change-me-in-production-generate-64-char-hex}"
+      VLM_ENGINE: "${VLM_ENGINE:-auto}"
+      VLM_TIMEOUT: "600000"
+    volumes:
+      - uploads2-data:/app/data/uploads
+      - extractions2:/app/extractions
+      - type: bind
+        source: ./data/client_profiles
+        target: /app/data/client_profiles
+    networks:
+      - optimus
+    depends_on:
+      optimusdb-2:
+        condition: service_healthy
+      vlm:
+        condition: service_healthy
+
+volumes:
+  uploads-data:
+  uploads2-data:
+  extractions2:
+  optimusdb2-data:
+  optimusdb2-ipfs:

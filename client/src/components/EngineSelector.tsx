@@ -45,9 +45,9 @@ export type Engine = {
 export const ENGINES: Engine[] = [
   {
     id: "auto", name: "Auto", sub: "pdfplumber / MinerU → Qwen2.5-3B", path: "A", group: "rec",
-    how: "Digital PDF: reads the embedded text directly. Scanned: MinerU (Surya if MinerU is down). Then Qwen2.5-3B maps the text to invoice fields.",
+    how: "Digital PDF: reads the text and its layout, and skips the model when the numbers prove the result. Otherwise, and for scans (MinerU, or Surya if MinerU is down), Qwen2.5-3B maps the text to invoice fields.",
     best: "Every invoice. The default the paper argues for.",
-    runtime: "llama.cpp · Q4_K_M", speed: "≈0.1 s read + LLM", secs: 20, measure: "To measure",
+    runtime: "llama.cpp · Q4_K_M", speed: "Under 1 s if clear, else LLM", secs: 20, measure: "LLM: 5 min 20 s measured on this PC",
   },
   {
     id: "qwen35_local", name: "Qwen3.5-4B", sub: "Vision → JSON", path: "B", group: "rec",
@@ -159,7 +159,7 @@ const QUESTIONS: { k: keyof Answers; title: string; hint: string; opts: [string,
 
 function decide(a: Answers): { id: string; why: string; alts: string[] } {
   if (a.doc === "digital")
-    return { id: "auto", why: "Your PDFs already carry their text, so Auto reads it in about 0.1 s and the Qwen2.5-3B text model maps it to fields. No vision model is needed.", alts: ["mineru", "qwen35_local"] };
+    return { id: "auto", why: "Your PDFs already carry their text, so Auto reads clear invoices in about a second without any model. Only the unclear ones go to the Qwen2.5-3B text model, which takes minutes.", alts: ["mineru", "qwen35_local"] };
   if (a.hard === "yes" || a.doc === "photo") {
     if (a.prio === "accuracy")
       return { id: "qwen3vl_local", why: "Hard layouts need a model that sees the page. The 8B vision model is the strongest reader you have; expect several minutes per invoice on this CPU.", alts: ["qwen35_local", "gemma_vl_local"] };

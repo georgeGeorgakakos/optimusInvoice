@@ -3,6 +3,8 @@ import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { trpc } from "@/lib/trpc";
+import DuplicateNotice, { useDuplicates } from "@/components/DuplicateNotice";
+import { useClerkName } from "@/lib/clerkName";
 import {
   ShieldCheck, CheckCircle2, XCircle, Clock, Loader2, FileText,
   MessageSquare, Eye, AlertCircle, Download,
@@ -22,6 +24,11 @@ export default function Approvals() {
 
   const { data: pending, isLoading, refetch } = trpc.approvals.pending.useQuery();
   const decideMut = trpc.approvals.decide.useMutation();
+  const clerk = useClerkName();
+  const approving = decideDialog?.action === "approved" ? decideDialog.invoiceId : null;
+  const duplicates = useDuplicates(approving);
+  // Approving anyway is possible only after the clerk has seen the warning.
+  const seenDuplicate = !!approving && ((duplicates.data?.found.length ?? 0) > 0 || duplicates.isError);
   const { data: notifList } = trpc.notifications.list.useQuery();
 
   // History = past approval-related notifications
@@ -37,6 +44,8 @@ export default function Approvals() {
         invoiceId: decideDialog.invoiceId,
         status: decideDialog.action,
         comment,
+        clerk: clerk.name,
+        allowDuplicate: seenDuplicate,
       });
       toast.success(decideDialog.action === "approved" ? "Invoice approved!" : "Invoice rejected");
       setDecideDialog(null);
@@ -338,11 +347,23 @@ export default function Approvals() {
               </DialogTitle>
               <DialogDescription className="text-xs">
                 {decideDialog?.action === "approved"
-                    ? "This will mark the invoice as completed and push it to ERP and OptimusDB."
+                    ? "This will mark the invoice as completed."
                     : "This will reject the invoice. Add a reason below."}
               </DialogDescription>
             </DialogHeader>
             <div className="space-y-3 mt-2">
+              <DuplicateNotice invoiceId={approving} />
+              {approving && clerk.ask && (
+                  <div className="space-y-1">
+                    <label htmlFor="clerk-name" className="text-[11px] font-medium text-slate-500">Your name</label>
+                    <input
+                        id="clerk-name" maxLength={100} autoComplete="name"
+                        className="w-full border border-slate-200 rounded-lg px-3 py-2 text-xs focus:outline-none focus:ring-2 focus:ring-blue-500"
+                        value={clerk.name} onChange={e => clerk.setName(e.target.value)}
+                    />
+                    <p className="text-[11px] text-slate-500">Other locations see who approved the invoice.</p>
+                  </div>
+              )}
               <div className="space-y-1">
                 <label className="text-[11px] font-medium text-slate-500">Comment (optional)</label>
                 <textarea
@@ -355,10 +376,11 @@ export default function Approvals() {
                 <Button variant="outline" size="sm" className="text-xs" onClick={() => { setDecideDialog(null); setComment(""); }}>
                   Cancel
                 </Button>
-                <Button size="sm" onClick={handleDecide} disabled={decideMut.isPending}
+                <Button size="sm" onClick={handleDecide}
+                        disabled={decideMut.isPending || duplicates.isFetching || (!!approving && clerk.ask && !clerk.name.trim())}
                         className={`text-xs ${decideDialog?.action === "approved" ? "bg-emerald-600 hover:bg-emerald-700 text-white" : "bg-red-600 hover:bg-red-700 text-white"}`}>
                   {decideMut.isPending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> :
-                      decideDialog?.action === "approved" ? "Confirm Approval" : "Confirm Rejection"}
+                      seenDuplicate ? "Approve anyway" : decideDialog?.action === "approved" ? "Confirm Approval" : "Confirm Rejection"}
                 </Button>
               </div>
             </div>

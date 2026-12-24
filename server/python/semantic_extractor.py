@@ -26,9 +26,11 @@ import json
 import logging
 import os
 import re
+import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 log = logging.getLogger("semantic_extractor")
 
@@ -519,6 +521,9 @@ class SemanticExtractor:
         self.model_key = model_key
         self._last_stats: Dict[str, Any] = {}
         self._llm: Any = None          # llama_cpp.Llama instance (lazy-loaded)
+        self._lock = threading.Lock()
+        self._waiting = 0              # invoices or questions that need the model now
+        self._reading = False          # True while an invoice is being read
         self._load_attempts = 0        # bounded retries (was a permanent one-shot latch)
         self._available: Optional[bool] = None
 
@@ -601,9 +606,82 @@ class SemanticExtractor:
             self._llm = None
             return False
 
-    def extract(self, ocr_text: str) -> Dict[str, Any]:
+    def ask(self, system: str, prompt: str, schema: Dict[str, Any], max_tokens: int = 400) -> str:
+        """
+        One short question to the loaded model, answered as JSON of `schema`
+        (Template Studio). Raises RuntimeError with a message for the user.
+        """
+        if self._llm is None:
+            raise RuntimeError("The text model is not loaded yet. Try again in a few minutes.")
+        if self._reading:
+            raise RuntimeError("The model is reading an invoice now. Try again when the queue is empty.")
+        with self._urgent():
+            response = self._llm.create_chat_completion(
+                messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
+                max_tokens=max_tokens, temperature=0.0,
+                response_format={"type": "json_object", "schema": schema},
+            )
+            answer = response["choices"][0]["message"]["content"] or ""
+        self.warm_up_soon()
+        return answer
+
+    # ── Reading the fixed instructions ahead of time ──────────────────────────
+    #
+    # The instructions are about 4,000 tokens and the same for every invoice. On a
+    # CPU, reading them takes minutes. llama.cpp keeps what it has read and skips
+    # the part that a new prompt shares with it, so they are read once at startup,
+    # and again after a different question. This gives way to an invoice at once:
+    # it works in small steps, and what was read so far is not lost.
+
+    @contextmanager
+    def _urgent(self):
+        self._waiting += 1
+        try:
+            with self._lock:
+                yield
+        finally:
+            self._waiting -= 1
+
+    def _instruction_tokens(self) -> List[int]:
+        fixed = EXTRACTION_PROMPT.split("Invoice text:\n---\n{TEXT}")[0]
+        text = f"<|im_start|>system\n{SYSTEM_PROMPT}<|im_end|>\n<|im_start|>user\n{fixed}"
+        # The last tokens can join with what follows, so leave them out.
+        return self._llm.tokenize(text.encode("utf-8"), add_bos=False, special=True)[:-4]
+
+    def warm_up(self) -> bool:
+        """Read the instructions now. False when an invoice came first."""
+        if self._llm is None or not self._lock.acquire(blocking=False):
+            return False
+        try:
+            t0 = time.perf_counter()
+            llm, tokens = self._llm, self._instruction_tokens()
+            done = llm._input_ids[: llm.n_tokens].tolist()
+            same = next((i for i, (a, b) in enumerate(zip(done, tokens)) if a != b), min(len(done), len(tokens)))
+            if same == len(tokens):
+                return True
+            llm.n_tokens = same
+            for i in range(same, len(tokens), 128):
+                if self._waiting:
+                    log.info(f"[Semantic] Pre-reading paused at {i} of {len(tokens)} tokens: an invoice is waiting")
+                    return False
+                llm.eval(tokens[i:i + 128])
+            dt = time.perf_counter() - t0
+            log.info(f"[Semantic] Instructions pre-read: {len(tokens) - same} tokens in {dt:.0f}s "
+                     f"({(len(tokens) - same) / max(dt, 0.001):.0f} tok/s). Invoices skip this part.")
+            return True
+        except Exception as e:
+            log.warning(f"[Semantic] Pre-reading skipped: {e}")
+            return False
+        finally:
+            self._lock.release()
+
+    def warm_up_soon(self) -> None:
+        threading.Thread(target=self.warm_up, daemon=True).start()
+
+    def extract(self, ocr_text: str, hint: str = "") -> Dict[str, Any]:
         """
         Extract structured invoice fields from raw OCR text.
+        `hint`: what a supplier template knows about this invoice, or "".
         Returns a dict compatible with vlm_invoice_parser.parse_invoice_fields().
         Falls back to regex parser if LLM is unavailable.
         """
@@ -615,7 +693,12 @@ class SemanticExtractor:
 
         t0 = time.perf_counter()
         try:
-            raw_json = self._run_inference(ocr_text)
+            with self._urgent():    # llama.cpp handles one request at a time
+                self._reading = True
+                try:
+                    raw_json = self._run_inference(ocr_text, hint)
+                finally:
+                    self._reading = False
             result   = self._parse_response(raw_json)
             result["_semantic_tokens"] = dict(self._last_stats)
 
@@ -631,9 +714,9 @@ class SemanticExtractor:
             st = self._last_stats
             log.info(
                 f"[Semantic] Extracted in {elapsed}s — "
-                f"prompt={st.get('prompt_tokens')} tok, "
-                f"output={st.get('completion_tokens')} tok "
-                f"({st.get('gen_tok_per_s')} tok/s incl. prefill), "
+f"reading {st.get('prompt_tokens')} tok took {st.get('read_seconds')}s, "
+                f"writing {st.get('completion_tokens')} tok took {st.get('write_seconds')}s "
+                f"({st.get('gen_tok_per_s')} tok/s), "
                 f"issuer={(result.get('issuer') or {}).get('name')} "
                 f"items={len(result.get('lineItems', []))} "
                 f"total={result.get('total')} "
@@ -648,7 +731,7 @@ class SemanticExtractor:
 
     # ── Inference ─────────────────────────────────────────────────────────────
 
-    def _run_inference(self, text: str) -> str:
+    def _run_inference(self, text: str, hint: str = "") -> str:
         """Run the GGUF model and return the raw JSON string."""
         # MinerU emits line items/totals as HTML tables — flatten them to clean
         # pipe-delimited rows first. This both (a) removes rowspan/colspan bloat
@@ -674,7 +757,12 @@ class SemanticExtractor:
             )
             return len(toks) + 32   # chat-template role markers
 
-        prompt = EXTRACTION_PROMPT.replace("{TEXT}", capped)
+        # The hint goes just before the invoice text: the long part above it stays
+        # the same for every invoice, so llama.cpp can reuse it from its cache.
+        template = EXTRACTION_PROMPT
+        if hint:
+            template = template.replace("Invoice text:\n---\n{TEXT}", f"{hint}\n\nInvoice text:\n---\n{{TEXT}}")
+        prompt = template.replace("{TEXT}", capped)
         prompt_tokens = _count(prompt)
         for _ in range(4):
             room = LLAMA_N_CTX - prompt_tokens
@@ -686,14 +774,16 @@ class SemanticExtractor:
             keep = max(500, len(capped) - cut)
             head = int(keep * 0.6)
             capped = capped[:head] + "\n...\n" + capped[-(keep - head):]
-            prompt = EXTRACTION_PROMPT.replace("{TEXT}", capped)
+            prompt = template.replace("{TEXT}", capped)
             prompt_tokens = _count(prompt)
             log.warning(f"[Semantic] Invoice text trimmed to {len(capped)} chars to fit n_ctx={LLAMA_N_CTX}")
 
         max_tokens = max(64, min(SEMANTIC_MAX_TOKENS, LLAMA_N_CTX - prompt_tokens))
 
+        # Streamed, to log separately how long reading and writing take.
         t0 = time.perf_counter()
-        response = self._llm.create_chat_completion(
+        first, parts, out_tok, finish = None, [], 0, None
+        for chunk in self._llm.create_chat_completion(
             messages=[
                 {"role": "system",  "content": SYSTEM_PROMPT},
                 {"role": "user",    "content": prompt},
@@ -701,21 +791,30 @@ class SemanticExtractor:
             max_tokens  = max_tokens,
             temperature = 0.0,    # deterministic
             stop        = ["```", "\n\n\n"],
-        )
-        dt = time.perf_counter() - t0
-        usage = response.get("usage") or {}
-        out_tok = usage.get("completion_tokens")
+            stream      = True,
+        ):
+            choice = chunk["choices"][0]
+            piece = (choice.get("delta") or {}).get("content")
+            if piece:
+                first = first or time.perf_counter()
+                parts.append(piece)
+                out_tok += 1
+            finish = choice.get("finish_reason") or finish
+        end = time.perf_counter()
+        read_s, write_s = (first or end) - t0, end - (first or end)
         self._last_stats = {
-            "prompt_tokens":     usage.get("prompt_tokens", prompt_tokens),
+            "prompt_tokens":     prompt_tokens,
             "completion_tokens": out_tok,
             "max_tokens":        max_tokens,
-            "seconds":           round(dt, 2),
-            "gen_tok_per_s":     round(out_tok / dt, 2) if out_tok and dt > 0 else None,
-            "finish_reason":     (response["choices"][0] or {}).get("finish_reason"),
+            "seconds":           round(end - t0, 2),
+            "read_seconds":      round(read_s, 2),
+            "write_seconds":     round(write_s, 2),
+            "gen_tok_per_s":     round(out_tok / write_s, 2) if write_s > 0.01 else None,
+            "finish_reason":     finish,
         }
         if self._last_stats["finish_reason"] == "length":
             log.warning(f"[Semantic] Output hit max_tokens={max_tokens} — JSON may be truncated")
-        return response["choices"][0]["message"]["content"]
+        return "".join(parts)
 
     # ── Response parsing ──────────────────────────────────────────────────────
 

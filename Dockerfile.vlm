@@ -84,6 +84,11 @@ COPY server/python/qwen_vl_engine.py qwen_vl_engine.py
 COPY server/python/mydata_fields.py    mydata_fields.py
 COPY server/python/client_profile.py   client_profile.py
 COPY server/python/dispatch_fields.py  dispatch_fields.py
+COPY server/python/vision_validator.py vision_validator.py
+COPY server/python/layout_template.py  layout_template.py
+COPY server/python/layout_routes.py    layout_routes.py
+COPY server/python/template_fields.py    template_fields.py
+COPY server/python/geometric_columns.py geometric_columns.py
 # ── Model cache volumes (mount at runtime) ────────────────────────
 #    /models/surya  → Surya weights
 #    /models/gotocr → GOT-OCR2 weights

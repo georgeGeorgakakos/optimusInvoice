@@ -36,6 +36,9 @@ from pydantic import BaseModel, Field
 from vlm_invoice_parser import parse_invoice_fields   # regex-based (fallback)
 from semantic_extractor import get_extractor           # LLM-based (primary when Ollama available)
 from vision_validator import validate_vision_extraction  # internal-consistency checks for qwen/gemma
+from layout_routes import router as layout_router       # Template Studio endpoints (/layout/*)
+from template_fields import ask_header, read_auto, read_direct, supplier_hint   # whole invoices without the long prompt
+from layout_template import apply_templates             # reads line items with a confirmed supplier template
 # qwen_vl_engine  runs in qwen-vl-service  container (port 8400) — proxied via HTTP
 # gemma_vl_engine runs in gemma-vl-service container (port 8500) — proxied via HTTP
 
@@ -70,6 +73,10 @@ _models: Dict[str, Any] = {}
 # first OCR request can't both build the models at once (double load = wasted
 # CPU + transient double memory). Double-checked locking around `_models`.
 _surya_load_lock = threading.Lock()
+
+
+# Read clear digital invoices without a model (Auto engine). 0 = always use the model.
+AUTO_READ = os.getenv("AUTO_READ", "1") == "1"
 
 
 def _extract_native_text(pdf_bytes: bytes, max_pages: int = 3) -> str:
@@ -209,7 +216,12 @@ async def lifespan(app: FastAPI):
         except Exception as exc:
             log.error(f"Surya warm-up failed: {exc}", exc_info=True)
             log.warning("Service is up without Surya pre-loaded — first OCR request will trigger a one-time load")
-    asyncio.create_task(_preload_surya())
+    # Off unless asked for: digital PDFs never use Surya and scans go to MinerU, but
+    # loading it competes with the text model for memory and CPU.
+    if os.getenv("SURYA_PRELOAD", "0") == "1":
+        asyncio.create_task(_preload_surya())
+    else:
+        log.info("Surya loads only when a scan needs it (SURYA_PRELOAD=1 to load it now)")
 
     # 2. Pre-warm Qwen2.5-VL-3B local if configured as default engine
     if os.getenv("VLM_ENGINE", "auto") == "qwen_vl_local":
@@ -234,6 +246,7 @@ async def lifespan(app: FastAPI):
                     ok = await loop.run_in_executor(None, _ext.load)
                     if ok:
                         log.info(f"[Semantic] {SEMANTIC_MODEL} ready — semantic extraction active")
+                        _ext.warm_up_soon()
                     else:
                         log.warning("[Semantic] Model load failed — regex fallback will be used")
                 else:
@@ -255,6 +268,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# Template Studio: POST /layout/inspect and /layout/read
+app.include_router(layout_router)
 
 # Semaphore: Qwen is single-threaded CPU inference — serialise extraction requests
 # so concurrent uploads queue up instead of failing with connection errors.
@@ -775,6 +791,7 @@ async def extract_pdf(
         doc_type:         str        = Form("auto"),
         extract_invoice:  str        = Form("0"),
         use_native_text:  str        = Form("0"),  # "1" = try pdfplumber first for digital PDFs
+        layout_templates: str        = Form(""),   # JSON list of active supplier templates (Template Studio)
 ):
     """
     Primary endpoint called by python-integration.ts.
@@ -785,10 +802,10 @@ async def extract_pdf(
     # Queue concurrent requests — Qwen is single-threaded CPU inference
     # Callers wait here instead of getting "fetch failed" connection errors
     async with _extraction_sem:
-        return await _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_text)
+        return await _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_text, layout_templates)
 
 
-async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_text):
+async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_text, layout_templates=""):
     import tempfile, os
     t0        = time.perf_counter()
     pdf_bytes = await file.read()
@@ -798,6 +815,62 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
     ocr_text    = ""
     error_msg   = None
     elapsed     = 0.0  # initialized here; updated per-engine branch
+
+    # --- Supplier template (Template Studio): no model at all ---
+    # A finished template reads the whole invoice from the PDF's own text. It is
+    # used only when the invoice's numbers prove it; otherwise nothing is lost and
+    # the chosen engine runs as usual.
+    templates: List[Dict[str, Any]] = []
+    if layout_templates:
+        try:
+            import json as _json
+            templates = _json.loads(layout_templates)
+        except ValueError as exc:
+            log.warning(f"[Template] unreadable templates: {exc}")
+    if templates and extract_invoice.lower() in ("1", "true", "yes"):
+        direct = await asyncio.get_event_loop().run_in_executor(None, read_direct, pdf_bytes, templates)
+        if direct:
+            return {
+                "ocr_text":          direct["text"],
+                "engines_used":      ["supplier_template"],
+                "extraction_method": "supplier_template",
+                "reasoning":         f"Read with the supplier's template in {direct['seconds']}s. No AI model was needed.",
+                "elapsed_seconds":   direct["seconds"],
+                "total_pages":       None,
+                "error":             None,
+                "invoice":           direct["invoice"],
+                "layout_template":   direct["info"],
+            }
+
+    # --- Clear digital invoices: no template needed either ---
+    # Only for the Auto engine: whoever picks a model by name gets that model.
+    if engine == "auto" and AUTO_READ and extract_invoice.lower() in ("1", "true", "yes"):
+        loop = asyncio.get_event_loop()
+        auto = await loop.run_in_executor(None, read_auto, pdf_bytes)
+        invoice, note = (auto["invoice"], "No AI model was needed") if auto and auto["complete"] else (None, "")
+        if auto and not auto["complete"] and get_extractor().is_loaded():
+            try:
+                invoice = await loop.run_in_executor(None, ask_header, auto, get_extractor().ask)
+                note = "The model was asked only for the number, the date and the names"
+                if invoice is None:
+                    log.info("[Auto] the short answer was not enough, running the full extraction")
+            except Exception as exc:
+                log.warning(f"[Auto] short question failed: {exc}")
+        if invoice:
+            seconds = round(time.perf_counter() - t0, 2)
+            auto["info"]["seconds"] = seconds
+            log.info(f"extract-pdf: read from the page layout in {seconds}s. {note}")
+            return {
+                "ocr_text":          auto["text"],
+                "engines_used":      ["pdf_layout"],
+                "extraction_method": invoice["_extraction_method"],
+                "reasoning":         f"Read from the PDF's text and layout in {seconds}s. {note}.",
+                "elapsed_seconds":   seconds,
+                "total_pages":       None,
+                "error":             None,
+                "invoice":           invoice,
+                "layout_template":   auto["info"],
+            }
 
     # --- Surya path (default) ---
     if used_engine in ("surya", "auto"):
@@ -1203,7 +1276,7 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
                         log.warning(f"[Semantic] Model still not ready after {_wait_secs}s — using regex fallback")
                 loop = asyncio.get_event_loop()
                 result["invoice"] = await loop.run_in_executor(
-                    None, extractor.extract, ocr_text
+                    None, extractor.extract, ocr_text, supplier_hint(ocr_text, templates)
                 )
                 method = result["invoice"].get("_extraction_method", "unknown")
                 log.info(f"extract-pdf: semantic extraction method={method}")
@@ -1282,6 +1355,17 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
         except Exception as exc:
             log.warning(f"Invoice field parsing failed (non-fatal): {exc}")
             result["invoice"] = None
+
+        # ── Supplier template (Template Studio) ──
+        # When the supplier has a confirmed layout, its line items replace the
+        # model's, but only if the invoice's own arithmetic proves them.
+        if templates and isinstance(result.get("invoice"), dict):
+            try:
+                result["layout_template"] = await asyncio.get_event_loop().run_in_executor(
+                    None, apply_templates, pdf_bytes, result["invoice"], templates
+                )
+            except Exception as exc:
+                log.warning(f"[Template] skipped (non-fatal): {exc}")
 
     return result
 

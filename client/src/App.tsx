@@ -19,6 +19,8 @@ import ClientProfilePage from "@/pages/ClientProfile";
 // Processing Queue — live background-processing queue page. The route below
 // (/queue) must have this import or the reference is undefined → blank page.
 import ProcessingQueue from "./pages/ProcessingQueue";
+import TemplateStudio from "./pages/TemplateStudio";
+import Locations from "./pages/Locations";
 
 function Router() {
     return (
@@ -29,6 +31,8 @@ function Router() {
             <Route path="/queue" component={ProcessingQueue} />
             <Route path={"/invoices/upload"} component={InvoiceUpload} />
             <Route path={"/invoices/:id"} component={InvoiceDetail} />
+            <Route path={"/templates"} component={TemplateStudio} />
+            <Route path={"/locations"} component={Locations} />
             <Route path={"/rules"} component={RuleLearning} />
             <Route path={"/knowledge-base"} component={KnowledgeBase} />
             <Route path={"/configuration"} component={Configuration} />

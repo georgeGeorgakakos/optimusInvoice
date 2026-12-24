@@ -1,0 +1,136 @@
+"""
+layout_routes.py — HTTP endpoints of Template Studio (mounted by vlm_service.py)
+
+  POST /layout/inspect  { pdf_b64, known }        page images, text blocks, suggested template
+  POST /layout/read     { pdf_b64, ...template }  everything the template reads, and what is missing
+  POST /layout/try      { pdf_b64, ...template }  the same, for another invoice of the supplier
+  POST /layout/assist   { ..., instruction }      change the template from a sentence (local model)
+
+The first three work on the PDF's own text, need no AI model and answer in about
+a second.
+"""
+
+from __future__ import annotations
+
+import base64
+import io
+import time
+from typing import Any, Dict, List
+
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+import layout_template as lt
+import template_fields as tf
+
+router = APIRouter(prefix="/layout", tags=["layout"])
+
+
+class InspectRequest(BaseModel):
+    pdf_b64: str
+    known: Dict[str, Any] = Field(default_factory=dict)     # values from an earlier reading
+
+
+class TemplateRequest(BaseModel):
+    pdf_b64: str
+    segments: List[Dict[str, Any]]
+    top: float
+    fields: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class TryRequest(TemplateRequest):
+    headings: Dict[str, str] = Field(default_factory=dict)
+
+
+class AssistRequest(TemplateRequest):
+    instruction: str = Field(min_length=3, max_length=500)
+
+
+def _open(pdf_b64: str):
+    import pdfplumber
+    try:
+        data = base64.b64decode(pdf_b64)
+        pdf = pdfplumber.open(io.BytesIO(data))
+        if not pdf.pages:
+            raise ValueError("no pages")
+        return data, pdf
+    except Exception as exc:
+        raise HTTPException(422, f"Not a readable PDF: {exc}")
+
+
+def _image(data: bytes, number: int) -> str:
+    from pdf2image import convert_from_bytes
+    image = convert_from_bytes(data, dpi=130, first_page=number, last_page=number)[0].convert("RGB")
+    buf = io.BytesIO()
+    image.save(buf, format="JPEG", quality=84)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def _sheet(data: bytes, pdf, number: int) -> Dict[str, Any]:
+    """One page for the editor: picture, size, and the text blocks to snap to."""
+    page = pdf.pages[number - 1]
+    w, h = float(page.width), float(page.height)
+    return {"image": _image(data, number), "width": w, "height": h, "blocks": [
+        {"text": b["text"], "x0": round(b["x0"] / w, 4), "x1": round(b["x1"] / w, 4),
+         "y0": round(b["y0"] / h, 4), "y1": round(b["y1"] / h, 4)} for b in tf.page_blocks(page)]}
+
+
+# Plain `def`: FastAPI runs these in a worker thread, so a long extraction in
+# progress on the event loop is not blocked by them.
+@router.post("/inspect")
+def inspect(req: InspectRequest) -> Dict[str, Any]:
+    data, pdf = _open(req.pdf_b64)
+    with pdf:
+        page = pdf.pages[0]
+        digital = len((page.extract_text() or "").strip()) > 50
+        layout = lt.suggest_layout(page) if digital else lt._default_layout()
+        layout["fields"] = tf.suggest_fields(pdf, layout, req.known) if digital else []
+        pages = min(len(pdf.pages), lt.MAX_PAGES)
+        sheets = [_sheet(data, pdf, 1)] + ([_sheet(data, pdf, pages)] if pages > 1 else [])
+        vats = lt.supplier_vats(lt._pdf_text(pdf))
+    return {"digital": digital, "pages": pages, "sheets": sheets, "vats": vats, "layout": layout}
+
+
+@router.post("/read")
+def read(req: TemplateRequest) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    _, pdf = _open(req.pdf_b64)
+    with pdf:
+        template: Dict[str, Any] = {"segments": req.segments, "top": req.top, "fields": req.fields}
+        try:
+            template["headings"] = lt.capture_headings(pdf.pages[0], req.segments, req.top)
+            template["fields"] = tf.capture_fields(pdf, template)
+            result = tf.read_document(pdf, template)
+        except (KeyError, TypeError) as exc:
+            raise HTTPException(422, f"Invalid template: {exc}")
+    return {**result, "headings": template["headings"], "captured": template["fields"],
+            "seconds": round(time.perf_counter() - t0, 3)}
+
+
+@router.post("/try")
+def try_out(req: TryRequest) -> Dict[str, Any]:
+    """Read another invoice with labels and headings that were captured before."""
+    t0 = time.perf_counter()
+    _, pdf = _open(req.pdf_b64)
+    with pdf:
+        vats = lt.supplier_vats(lt._pdf_text(pdf))
+        try:
+            result = tf.read_document(pdf, {"segments": req.segments, "top": req.top,
+                                            "fields": req.fields, "headings": req.headings})
+        except (KeyError, TypeError) as exc:
+            raise HTTPException(422, f"Invalid template: {exc}")
+    return {**result, "vats": vats, "seconds": round(time.perf_counter() - t0, 3)}
+
+
+@router.post("/assist")
+def assist(req: AssistRequest) -> Dict[str, Any]:
+    from semantic_extractor import get_extractor
+    t0 = time.perf_counter()
+    _, pdf = _open(req.pdf_b64)
+    with pdf:
+        try:
+            result = tf.assist(pdf, {"segments": req.segments, "top": req.top, "fields": req.fields},
+                               req.instruction, get_extractor().ask)
+        except RuntimeError as exc:
+            raise HTTPException(503, str(exc))
+    return {**result, "seconds": round(time.perf_counter() - t0, 1)}

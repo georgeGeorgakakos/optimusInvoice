@@ -264,6 +264,12 @@ COPY qwen3vl_engine.py   .
 COPY qwen35_engine.py    .
 #                       ^ REQUIRED: vlm_service.py imports qwen35_engine for the
 #                         Qwen3.5-4B sidecar dispatch (port 8800, newer llama.cpp).
+COPY layout_template.py  .
+COPY layout_routes.py    .
+COPY template_fields.py    .
+COPY geometric_columns.py .
+#                       ^ REQUIRED: Template Studio. vlm_service.py imports the first
+#                         two at startup; geometric_columns.py is their dependency.
 # NOTE: mineru is NOT installed here. MinerU lives in its own mineru-service
 #       sidecar container (modern torch/transformers, incompatible with Surya
 #       0.6.13's pins). vlm_service.py reaches it over HTTP (MINERU_SERVICE_URL),

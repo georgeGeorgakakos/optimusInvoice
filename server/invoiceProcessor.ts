@@ -28,7 +28,7 @@
  *
  * USED BY
  *   • server/queueWorker.ts  → the background worker (primary caller)
- *   • server/routers.ts      → re-exports tryPushToOptimusDb; `process` enqueues
+ *   • server/routers.ts      → `process` enqueues
  */
 
 import {
@@ -51,66 +51,6 @@ export interface ProcessResult {
     engine?: string;
     extractedData: any;
     lineItems?: any[];
-}
-
-// ── Helper: Auto-push completed invoice to OptimusDB (non-blocking) ──
-// MOVED verbatim from routers.ts so both the worker and the router share ONE
-// copy. routers.ts now imports this from here (re-exported) instead of defining
-// its own. Behaviour is unchanged: best-effort, never throws into the caller.
-export async function tryPushToOptimusDb(invoiceId: number, userId: number) {
-    try {
-        const { getInvoiceById, getLineItemsByInvoiceId, getUserConfiguration } =
-            await import("./invoiceDb");
-        const config = await getUserConfiguration(userId);
-        if (!config?.settingsJson) return;
-
-        let settings: any = {};
-        try {
-            settings = JSON.parse(config.settingsJson);
-        } catch {
-            return;
-        }
-        if (!settings.optimusDbApiUrl || !settings.optimusDbEnabled) return;
-
-        const { createOptimusDbClient, buildInvoiceMetadata } = await import(
-            "./optimusDbClient"
-            );
-        const client = createOptimusDbClient({
-            apiUrl: settings.optimusDbApiUrl,
-            authToken: settings.optimusDbAuthToken,
-            catalogName: settings.optimusDbCatalog || "invoices",
-            nodeId: settings.optimusDbNodeId,
-        });
-
-        const invoice = await getInvoiceById(invoiceId);
-        if (!invoice) return;
-
-        const lineItems = await getLineItemsByInvoiceId(invoiceId);
-        let extractedData: any = {};
-        try {
-            extractedData = JSON.parse(invoice.extractedData || "{}");
-        } catch {}
-
-        const metadata = buildInvoiceMetadata(invoice, extractedData, lineItems, {
-            name: extractedData?.supplier?.name,
-            taxId: extractedData?.supplier?.taxId,
-        });
-
-        const result = await client.pushInvoice(metadata);
-        if (result.success) {
-            console.log(
-                `[OptimusDB] Auto-pushed invoice #${invoiceId} → entry ${result.entryId}`
-            );
-        } else {
-            console.warn(
-                `[OptimusDB] Auto-push failed for #${invoiceId}: ${result.error}`
-            );
-        }
-    } catch (err: any) {
-        console.warn(
-            `[OptimusDB] Auto-push error for #${invoiceId}: ${err.message}`
-        );
-    }
 }
 
 /**
@@ -287,6 +227,13 @@ export async function processInvoiceById(
         const usedEngine: string | undefined = (extractionResult as any)?._vlm_engine ?? engineToUse;
         try { if (usedEngine) await setInvoiceEngine(invoiceId, usedEngine); } catch {}
 
+        // Supplier template usage statistics (never blocks the invoice)
+        const usedTemplate = (extractionResult as any)?._layout_template;
+        if (usedTemplate?.id) {
+            const { recordTemplateUse } = await import("./layoutTemplateDb");
+            await recordTemplateUse(Number(usedTemplate.id), usedTemplate.used === true);
+        }
+
         // ═══ STEP 2: Store document type ═══
         await updateInvoiceDocumentType(invoiceId, docType);
 
@@ -323,7 +270,6 @@ export async function processInvoiceById(
                 fs.unlink(tempPath).catch(() => {})
             );
             await updateInvoiceStatus(invoiceId, "completed");
-            tryPushToOptimusDb(invoiceId, userId).catch(() => {}); // non-blocking
 
             // ── Auto-export extraction JSON to disk (fire-and-forget) ──
             // Persists the full extractionResult under <EXTRACTIONS_DIR>/
@@ -373,7 +319,6 @@ export async function processInvoiceById(
                 fs.unlink(tempPath).catch(() => {})
             );
             await updateInvoiceStatus(invoiceId, "completed");
-            tryPushToOptimusDb(invoiceId, userId).catch(() => {}); // non-blocking
 
             // ── Auto-export extraction JSON to disk (fire-and-forget) ──
             writeExtraction(
@@ -431,6 +376,8 @@ export async function processInvoiceById(
                 _vlm_engine: (extractionResult as any)._vlm_engine,
                 _vlm_extraction_method: (extractionResult as any)._vlm_extraction_method,
                 _vlm_raw_text: (extractionResult as any)._vlm_raw_text,
+                // Supplier template (Template Studio): { id, vat, used, lines, reasons } or null
+                _layout_template: (extractionResult as any)._layout_template ?? null,
                 // ── Timing (UI: "Processing time"). total = processedAt − startedAt
                 _timing: {
                     startedAt:         timingStartedAt.toISOString(),
@@ -614,7 +561,6 @@ export async function processInvoiceById(
                 fs.unlink(tempPath).catch(() => {})
             );
             await updateInvoiceStatus(invoiceId, "review_needed");
-            tryPushToOptimusDb(invoiceId, userId).catch(() => {}); // non-blocking
 
             // Notification: review needed
             const { createNotification } = await import("./invoiceDb");

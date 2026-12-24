@@ -209,6 +209,15 @@ interface VlmEngineResult {
   status: string;
 }
 
+/** What the extraction service did with a supplier template (null = no match). */
+export interface LayoutTemplateResult {
+  id: number;
+  vat: string;
+  used: boolean;
+  lines: number;
+  reasons: string[];
+}
+
 interface VlmExtractResult {
   ocr_text: string;
   engines: Record<string, VlmEngineResult>;
@@ -317,7 +326,8 @@ async function isVlmAvailable(): Promise<boolean> {
 async function getVlmOcrText(
     pdfPath: string,
     engine: string = VLM_ENGINE,
-    useNativeText: boolean = false
+    useNativeText: boolean = false,
+    layoutTemplates: string = ""
 ): Promise<{
   text: string;
   engine: string;
@@ -327,6 +337,7 @@ async function getVlmOcrText(
   structured?: any;
   reasoning?: string;
   elapsedSeconds?: number | null;
+  layoutTemplate?: LayoutTemplateResult | null;
 } | null> {
   if (!VLM_ENABLED) return null;
 
@@ -344,6 +355,9 @@ async function getVlmOcrText(
     form.append("engine", engine);
     form.append("extract_invoice", "1");
     form.append("use_native_text", useNativeText ? "1" : "0");
+    // Active supplier templates (Template Studio). The service picks the one whose
+    // ΑΦΜ is printed on the invoice.
+    if (layoutTemplates) form.append("layout_templates", layoutTemplates);
 
     // Timeouts by engine
     // qwen_vl_local: 30 min first run (downloads ~2.3 GB), ~2 min after (cached)
@@ -445,6 +459,7 @@ async function getVlmOcrText(
         // Wall-clock seconds the extraction service reports for this document
         // (engine inference + its own pre/post-processing). Shown in the UI.
         elapsedSeconds: typeof result.elapsed_seconds === "number" ? result.elapsed_seconds : null,
+        layoutTemplate: result.layout_template ?? null,
       };
     } else {
       console.warn(
@@ -881,7 +896,13 @@ export async function classifyAndExtract(
   );
 
   // ── 2. Send PDF to VLM — request structured invoice fields in one call ───
-  const vlmResult = await getVlmOcrText(pdfPath, engineOverride ?? VLM_ENGINE, useNativeText);
+  const { getActiveTemplatesPayload } = await import("./layoutTemplateDb");
+  const vlmResult = await getVlmOcrText(
+      pdfPath,
+      engineOverride ?? VLM_ENGINE,
+      useNativeText,
+      await getActiveTemplatesPayload()
+  );
 
   if (!vlmResult || vlmResult.text.trim().length < 20) {
     throw new Error(
@@ -958,6 +979,8 @@ export async function classifyAndExtract(
         : undefined,
     client: invoiceFields.client,
     clientVat: invoiceFields.clientVat,
+    customer: { name: invoiceFields.client, vatNumber: invoiceFields.clientVat },
+    withholdingTax: invoiceFields.withholdingTax ?? null,
     // ── Full issuer / recipient objects from vlm_invoice_parser ──────
     issuer:    invoiceFields.issuer    ?? null,
     recipient: invoiceFields.recipient ?? null,
@@ -979,6 +1002,8 @@ export async function classifyAndExtract(
       unitPrice: li.unitPrice,
       totalPrice: li.totalPrice,
       vatRate: li.vatRate ?? invoiceFields.vatRate ?? 0,
+      unit: li.unit ?? null,
+      discount1: li.discount1 ?? null,
     })),
     totals: {
       // Accept multiple possible Python output shapes:
@@ -1001,6 +1026,7 @@ export async function classifyAndExtract(
           ?? invoiceFields.totals?.total
           ?? invoiceFields.totals?.totalAmount
           ?? 0,
+      payable:  invoiceFields.payableAmount ?? null,
     },
     // ── Currency: detect from OCR text if engine didn't return one or
     //    returned the suspicious "EUR" default. We scan the raw OCR text
@@ -1018,6 +1044,7 @@ export async function classifyAndExtract(
     _vlm_raw_text: vlmResult.text,
     _vlm_structured: vlmResult.structured ?? null,
     _vlm_elapsed_s: (vlmResult as any).elapsedSeconds ?? null,
+    _layout_template: vlmResult.layoutTemplate ?? null,
   };
 
   console.log(

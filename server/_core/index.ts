@@ -11,6 +11,7 @@ import { serveStatic, setupVite } from "./vite";
 // (see end of startServer). Decouples invoice extraction from the request
 // lifecycle so work survives browser-close / navigation and batch is possible.
 import { startQueueWorker } from "../queueWorker";
+import { startLocationSync } from "../sharedInvoices";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -85,6 +86,9 @@ async function startServer() {
     startQueueWorker().catch(err =>
         console.error("[QueueWorker] failed to start:", err)
     );
+
+    // Shares approved invoices with other locations (only when SITE_ID is set).
+    startLocationSync();
   });
 }
 

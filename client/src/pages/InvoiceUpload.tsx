@@ -6,7 +6,7 @@ import { trpc } from "@/lib/trpc";
 import {
   Upload, FileText, CheckCircle2, Loader2, Sparkles, Brain, Zap, Clock,
   FileUp, Search, Cpu, Link2, X, AlertCircle, Pause, Play, Eye, Layers,
-  ReceiptText, Truck, CreditCard, Package, Globe, Terminal, ChevronDown, ChevronUp,
+  ReceiptText, Truck, CreditCard, Package, Terminal, ChevronDown, ChevronUp,
 } from "lucide-react";
 import { useLocation } from "wouter";
 import { toast } from "sonner";
@@ -37,7 +37,6 @@ interface QueueResult {
   supplierName?: string;
   invoiceNumber?: string;
   totalAmount?: string;
-  optimusDbPushed?: boolean;
 }
 
 interface QueueDebug {
@@ -151,11 +150,6 @@ function ResultSummary({ result }: { result: QueueResult }) {
         {isReview && (
             <Badge variant="outline" className="text-[9px] px-1.5 py-0 border-amber-200 text-amber-600 bg-amber-50">
               Needs review
-            </Badge>
-        )}
-        {result.optimusDbPushed && (
-            <Badge variant="outline" className="text-[9px] px-1.5 py-0 border-teal-200 text-teal-600 bg-teal-50 gap-0.5">
-              <Globe className="h-2.5 w-2.5" />Cataloged
             </Badge>
         )}
       </div>
@@ -789,7 +783,7 @@ export default function InvoiceUpload() {
                       { icon: FileText, title: "Data Extraction", desc: "Supplier info, line items, and totals are extracted from the PDF", color: "blue" },
                       { icon: Sparkles, title: "Product Matching", desc: "AI matches supplier codes to your ERP codes with confidence scores", color: "amber" },
                       { icon: Brain, title: "Review & Confirm", desc: "High-confidence matches are auto-accepted, review the rest", color: "emerald" },
-                      { icon: Zap, title: "ERP + Catalog", desc: "Push confirmed invoices to your ERP and OptimusDB catalog", color: "violet" },
+                      { icon: Zap, title: "ERP", desc: "Send confirmed invoices to your ERP", color: "violet" },
                     ].map((step, i) => (
                         <div key={i} className="flex gap-3 p-3 rounded-xl hover:bg-slate-50 transition-colors">
                           <div className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${
