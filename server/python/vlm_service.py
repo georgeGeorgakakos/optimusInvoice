@@ -16,6 +16,8 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import ctypes
+import importlib
 import io
 import logging
 import os
@@ -31,7 +33,7 @@ try:
     import torch
 except ImportError:      # desktop app: no PyTorch, so no Surya
     torch = None
-from fastapi import FastAPI, HTTPException, UploadFile, File, Form, BackgroundTasks
+from fastapi import FastAPI, HTTPException, Request, UploadFile, File, Form, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -88,6 +90,7 @@ MODEL_FAILED      = "The model could not read this invoice. Show its layout once
 
 # Read clear digital invoices without a model (Auto engine). 0 = always use the model.
 AUTO_READ = os.getenv("AUTO_READ", "1") == "1"
+AUTO_ASK_SECONDS = float(os.getenv("AUTO_ASK_SECONDS", "60"))   # longest wait for the model when the amounts are proven
 
 
 def _extract_native_text(pdf_bytes: bytes, max_pages: int = 3) -> str:
@@ -805,6 +808,7 @@ async def convert_pdf_upload(
 
 @app.post("/extract-pdf")
 async def extract_pdf(
+        request:          Request,
         file:             UploadFile = File(...),
         engine:           str        = Form("auto"),
         doc_type:         str        = Form("auto"),
@@ -821,7 +825,77 @@ async def extract_pdf(
     # Queue concurrent requests — Qwen is single-threaded CPU inference
     # Callers wait here instead of getting "fetch failed" connection errors
     async with _extraction_sem:
-        return await _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_text, layout_templates)
+        if await request.is_disconnected():     # gave up while waiting here
+            return _not_read("The request was cancelled")
+        # The app closes the connection for its Stop button and its time limit. Without
+        # this the model would go on, and the next invoice would wait behind it.
+        # Cancelling also closes the connections to the other engine containers, which
+        # then stop in the same way.
+        work = asyncio.create_task(
+            _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_text, layout_templates))
+        while not (await asyncio.wait({work}, timeout=0.5))[0]:
+            if await request.is_disconnected():
+                log.info("extract-pdf: the app no longer waits, stopping")
+                work.cancel()
+                await asyncio.wait({work})
+                log.info("extract-pdf: stopped")
+                return _not_read("The request was cancelled")
+        return work.result()
+
+
+class Stopped(BaseException):
+    """Not an Exception, so that no fallback catches it."""
+
+
+async def _in_thread(fn, *args, interrupt: bool = False):
+    """
+    Run slow work in a thread. When the request is stopped, tell the engines, and
+    wait until the thread has ended, so that the next invoice finds them free.
+    `interrupt`: also end plain Python code that knows no stop signal (Surya).
+    """
+    lock, thread = threading.Lock(), {}
+    engines = []
+    for name in ("qwen35_engine", "qwen3vl_engine"):
+        try:
+            engines.append(importlib.import_module(name))
+        except ImportError:         # the desktop app has only one of them
+            pass
+
+    def work():
+        thread["id"] = threading.get_ident()
+        try:
+            return fn(*args)
+        finally:
+            with lock:
+                ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.pop("id")), None)
+
+    for e in engines:
+        e.STOP.clear()
+    job = asyncio.get_running_loop().run_in_executor(None, work)
+    try:
+        return await asyncio.shield(job)
+    except asyncio.CancelledError:
+        for _ in range(12):
+            get_extractor().stop()
+            for e in engines:
+                e.STOP.set()
+            with lock:
+                if interrupt and "id" in thread:
+                    ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread["id"]), ctypes.py_object(Stopped))
+            if (await asyncio.wait({job}, timeout=5))[0]:
+                job.exception()
+                break
+        raise
+
+
+def _read_pages(pdf_bytes: bytes, run) -> List[str]:
+    from pdf2image import convert_from_bytes
+    parts = []
+    for img in convert_from_bytes(pdf_bytes, dpi=200)[:MAX_PAGES]:
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        parts.append(run(base64.b64encode(buf.getvalue()).decode(), "el").get("text", ""))
+    return parts
 
 
 def _not_read(problem: str) -> Dict[str, Any]:
@@ -831,14 +905,14 @@ def _not_read(problem: str) -> Dict[str, Any]:
 
 
 def _partly_read(auto: Dict[str, Any], t0: float) -> Dict[str, Any]:
-    """Lines and amounts are proven, the header is only a proposal (desktop app)."""
+    """Lines and amounts are proven, the header is only a proposal."""
     seconds = round(time.perf_counter() - t0, 2)
     auto["info"]["seconds"] = seconds
     return {
         "ocr_text":          auto["text"],
         "engines_used":      ["pdf_layout"],
         "extraction_method": "auto_layout_partial",
-        "reasoning":         "The lines and amounts add up. The number, the date or the names were not clearly labelled. Check them.",
+        "reasoning":         "The lines and amounts add up. Check the number, the date and the names.",
         "elapsed_seconds":   seconds,
         "total_pages":       None,
         "error":             None,
@@ -870,7 +944,7 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
         except ValueError as exc:
             log.warning(f"[Template] unreadable templates: {exc}")
     if templates and extract_invoice.lower() in ("1", "true", "yes"):
-        direct = await asyncio.get_event_loop().run_in_executor(None, read_direct, pdf_bytes, templates)
+        direct = await _in_thread(read_direct, pdf_bytes, templates)
         if direct:
             return {
                 "ocr_text":          direct["text"],
@@ -889,16 +963,20 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
     auto: Optional[Dict[str, Any]] = None
     if engine == "auto" and AUTO_READ and extract_invoice.lower() in ("1", "true", "yes"):
         loop = asyncio.get_event_loop()
-        auto = await loop.run_in_executor(None, read_auto, pdf_bytes)
+        auto = await _in_thread(read_auto, pdf_bytes)
         invoice, note = (auto["invoice"], "No AI model was needed") if auto and auto["complete"] else (None, "")
-        if auto and not auto["complete"] and get_extractor().is_loaded():
+        if auto and auto.get("ask") and get_extractor().is_loaded():
+            def ask(system, prompt, schema):
+                return get_extractor().ask(system, prompt, schema, seconds=AUTO_ASK_SECONDS)
             try:
-                invoice = await loop.run_in_executor(None, ask_header, auto, get_extractor().ask)
+                invoice = await _in_thread(ask_header, auto, ask)
                 note = "The model was asked only for the number, the date and the names"
-                if invoice is None:
-                    log.info("[Auto] the short answer was not enough, running the full extraction")
             except Exception as exc:
-                log.warning(f"[Auto] short question failed: {exc}")
+                log.warning(f"[Auto] short question: {exc}")
+        if auto and not invoice:
+            # The full extraction would take minutes to read again what is already proven.
+            log.info("[Auto] finished without the model, a person checks the header")
+            return _partly_read(auto, t0)
         if invoice:
             seconds = round(time.perf_counter() - t0, 2)
             auto["info"]["seconds"] = seconds
@@ -919,16 +997,14 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
         import qwen35_engine
         loop     = asyncio.get_event_loop()
         digital  = len(_extract_native_text(pdf_bytes).strip()) > 50
-        has_eyes = await loop.run_in_executor(None, qwen35_engine.health)
+        has_eyes = await _in_thread(qwen35_engine.health)
         problem  = None
         if used_engine != "qwen35_local" or not has_eyes:
             used_engine = "surya" if digital else "qwen35_local"
         if used_engine == "qwen35_local" and not has_eyes:
             problem = SCAN_NEEDS_MODEL
         elif used_engine == "surya" and not get_extractor().is_available():
-            # Nothing is guessed: either the amounts are proven, or a person or a model has to help.
-            if engine == "auto" and AUTO_READ and auto:
-                return _partly_read(auto, t0)
+            # Nothing is guessed: a person or a model has to help.
             problem = TEXT_NEEDS_MODEL
         if problem:
             return _not_read(problem)
@@ -985,15 +1061,7 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
         # ── Surya (runs when pdfplumber disabled or found no text) ────────────
         if not ocr_text:
             try:
-                from pdf2image import convert_from_bytes
-                images = convert_from_bytes(pdf_bytes, dpi=200)
-                parts  = []
-                for img in images[:MAX_PAGES]:
-                    buf = io.BytesIO()
-                    img.save(buf, format="PNG")
-                    img_b64 = base64.b64encode(buf.getvalue()).decode()
-                    res = _run_surya(img_b64, "el")
-                    parts.append(res.get("text", ""))
+                parts = await _in_thread(_read_pages, pdf_bytes, _run_surya, interrupt=True)
                 ocr_text    = "\n\n".join(p for p in parts if p)
                 used_engine = "surya"
             except Exception as exc:
@@ -1046,15 +1114,7 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
             used_engine = "surya"
             if not ocr_text:
                 try:
-                    from pdf2image import convert_from_bytes
-                    images = convert_from_bytes(pdf_bytes, dpi=200)
-                    parts  = []
-                    for img in images[:MAX_PAGES]:
-                        buf = io.BytesIO()
-                        img.save(buf, format="PNG")
-                        img_b64 = base64.b64encode(buf.getvalue()).decode()
-                        res = _run_surya(img_b64, "el")
-                        parts.append(res.get("text", ""))
+                    parts = await _in_thread(_read_pages, pdf_bytes, _run_surya, interrupt=True)
                     ocr_text = "\n\n".join(p for p in parts if p)
                 except Exception as exc:
                     log.error(f"Surya fallback failed: {exc}", exc_info=True)
@@ -1081,15 +1141,7 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
         # Surya fallback when MinerU was unavailable/empty/failed.
         if used_engine == "surya" and not ocr_text:
             try:
-                from pdf2image import convert_from_bytes
-                images = convert_from_bytes(pdf_bytes, dpi=200)
-                parts  = []
-                for img in images[:MAX_PAGES]:
-                    buf = io.BytesIO()
-                    img.save(buf, format="PNG")
-                    img_b64 = base64.b64encode(buf.getvalue()).decode()
-                    res = _run_surya(img_b64, "el")
-                    parts.append(res.get("text", ""))
+                parts = await _in_thread(_read_pages, pdf_bytes, _run_surya, interrupt=True)
                 ocr_text = "\n\n".join(p for p in parts if p)
             except Exception as exc:
                 log.error(f"Surya fallback failed: {exc}", exc_info=True)
@@ -1098,15 +1150,7 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
     # --- GOT-OCR2 path ---
     elif used_engine == "got_ocr2":
         try:
-            from pdf2image import convert_from_bytes
-            images = convert_from_bytes(pdf_bytes, dpi=200)
-            parts  = []
-            for img in images[:MAX_PAGES]:
-                buf = io.BytesIO()
-                img.save(buf, format="PNG")
-                img_b64 = base64.b64encode(buf.getvalue()).decode()
-                res = _run_got_ocr2(img_b64)
-                parts.append(res.get("text", ""))
+            parts = await _in_thread(_read_pages, pdf_bytes, lambda b64, _: _run_got_ocr2(b64), interrupt=True)
             ocr_text    = "\n\n".join(p for p in parts if p)
             used_engine = "got_ocr2"
         except Exception as exc:
@@ -1115,15 +1159,7 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
             # Graceful fallback to Surya
             log.warning("Falling back to Surya after GOT-OCR2 failure")
             try:
-                from pdf2image import convert_from_bytes
-                images = convert_from_bytes(pdf_bytes, dpi=200)
-                parts  = []
-                for img in images[:MAX_PAGES]:
-                    buf = io.BytesIO()
-                    img.save(buf, format="PNG")
-                    img_b64 = base64.b64encode(buf.getvalue()).decode()
-                    res = _run_surya(img_b64, "el")
-                    parts.append(res.get("text", ""))
+                parts = await _in_thread(_read_pages, pdf_bytes, _run_surya, interrupt=True)
                 ocr_text    = "\n\n".join(p for p in parts if p)
                 used_engine = "surya"
                 error_msg   = None
@@ -1183,12 +1219,9 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
                 _ref_text = _extract_native_text(pdf_bytes)
             except Exception:
                 _ref_text = None
-            _q3_result = await asyncio.get_event_loop().run_in_executor(
-                None,
-                lambda: qwen3vl_engine.extract_invoice_from_pdf_bytes(
-                    pdf_bytes, reference_text=_ref_text or None
-                ),
-            )
+            _q3_result = await _in_thread(lambda: qwen3vl_engine.extract_invoice_from_pdf_bytes(
+                pdf_bytes, reference_text=_ref_text or None
+            ))
             ocr_text   = _ref_text or _q3_result.get("text", "")
             structured = _q3_result.get("structured", {})
             if isinstance(structured, dict) and structured:
@@ -1228,12 +1261,9 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
                 _ref_text = _extract_native_text(pdf_bytes)
             except Exception:
                 _ref_text = None
-            _q35_result = await asyncio.get_event_loop().run_in_executor(
-                None,
-                lambda: qwen35_engine.extract_invoice_from_pdf_bytes(
-                    pdf_bytes, reference_text=_ref_text or None
-                ),
-            )
+            _q35_result = await _in_thread(lambda: qwen35_engine.extract_invoice_from_pdf_bytes(
+                pdf_bytes, reference_text=_ref_text or None
+            ))
             ocr_text   = _ref_text or _q35_result.get("text", "")
             structured = _q35_result.get("structured", {})
             if isinstance(structured, dict) and structured:
@@ -1336,9 +1366,7 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
                     else:
                         log.warning(f"[Semantic] Model still not ready after {_wait_secs}s — using regex fallback")
                 loop = asyncio.get_event_loop()
-                result["invoice"] = await loop.run_in_executor(
-                    None, extractor.extract, ocr_text, supplier_hint(ocr_text, templates)
-                )
+                result["invoice"] = await _in_thread(extractor.extract, ocr_text, supplier_hint(ocr_text, templates))
                 method = result["invoice"].get("_extraction_method", "unknown")
                 log.info(f"extract-pdf: semantic extraction method={method}")
                 if LIGHT and method == "regex_fallback":     # guesses are worse than no answer
@@ -1424,9 +1452,7 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
         # model's, but only if the invoice's own arithmetic proves them.
         if templates and isinstance(result.get("invoice"), dict):
             try:
-                result["layout_template"] = await asyncio.get_event_loop().run_in_executor(
-                    None, apply_templates, pdf_bytes, result["invoice"], templates
-                )
+                result["layout_template"] = await _in_thread(apply_templates, pdf_bytes, result["invoice"], templates)
             except Exception as exc:
                 log.warning(f"[Template] skipped (non-fatal): {exc}")
 

@@ -1,4 +1,5 @@
 import { COOKIE_NAME } from "@shared/const";
+import { z } from "zod";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, protectedProcedure, router } from "./_core/trpc";
@@ -359,6 +360,35 @@ export const appRouter = router({
         // Removes a 'queued' invoice from the queue (back to 'pending'). Only works
         // while still queued — once a worker has claimed it (processing) it can't be
         // cancelled mid-flight; the response reports whether it was cancelled.
+        // ── QUEUE: stop, whatever engine is reading ───────────────────────────
+        // Without an id: everything that waits or runs.
+        stop: protectedProcedure
+            .input(z.object({ invoiceId: z.number().int().positive().optional() }))
+            .mutation(async ({ input, ctx }) => {
+                const { getQueueStatus, cancelQueuedInvoice, markInvoiceStopped, setInvoiceProgress } = await import("./invoiceDb");
+                const { stopRunning } = await import("./stopping");
+                const active = ((await getQueueStatus(ctx.user.id)).active as any[])
+                    .filter(i => input.invoiceId === undefined || i.id === input.invoiceId)
+                    .sort((a, b) => (a.status === "queued" ? 0 : 1) - (b.status === "queued" ? 0 : 1)); // or the next would start
+                const waited: number[] = [];
+                for (const { id } of active) {
+                    if (await cancelQueuedInvoice(id)) { await markInvoiceStopped(id); waited.push(id); continue; }
+                    if (stopRunning(id)) await setInvoiceProgress(id, "Stopping");
+                    else await markInvoiceStopped(id);     // left behind by another run of the app
+                }
+                // Shows what is on them. Not awaited: with many invoices it takes a while.
+                void (async () => {
+                    const { saveWhatWasFound } = await import("./actionNeeded");
+                    for (const id of waited) await saveWhatWasFound(id);
+                })();
+                return { stopped: active.length };
+            }),
+
+        actions: protectedProcedure.query(async ({ ctx }) => {
+            const { listActions } = await import("./actionNeeded");
+            return listActions(ctx.user.id);
+        }),
+
         cancelQueued: protectedProcedure
             .input((val: unknown) => {
                 if (typeof val === "object" && val !== null && "invoiceId" in val) {

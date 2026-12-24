@@ -10,6 +10,7 @@ Only the calls that semantic_extractor.py makes are here.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -26,6 +27,7 @@ class LlamaServer:
         self.url = url.rstrip("/")
         self._http = httpx.Client(timeout=httpx.Timeout(3600, connect=10), trust_env=False)
         self.saved = False          # the instructions are on disk
+        self.check: Callable[[], None] = lambda: None      # raises when the answer is no longer wanted
         self.cached = 0             # tokens that the last answer did not have to read again
 
     def info(self) -> Optional[Dict[str, Any]]:
@@ -45,20 +47,46 @@ class LlamaServer:
     def tokenize(self, text: bytes, add_bos: bool = True, special: bool = False) -> List[int]:
         return self._post("/tokenize", {"content": text.decode("utf-8"), "add_special": add_bos, "parse_special": special})["tokens"]
 
-    def create_chat_completion(self, messages, max_tokens=512, temperature=0.0, stop=None, stream=False, response_format=None):
+    def create_chat_completion(self, messages, max_tokens=512, temperature=0.0, stop=None, stream=False, response_format=None,
+                               timeout: Optional[float] = None):
         body: Dict[str, Any] = {"messages": messages, "max_tokens": max_tokens, "temperature": temperature,
                                 "cache_prompt": True, "stream": stream}
         if stop:
             body["stop"] = stop
         if response_format:
             body["response_format"] = response_format
-        return self._stream(body) if stream else self._post("/v1/chat/completions", body)
+        return self._stream(body, timeout) if stream else self._post("/v1/chat/completions", body)
 
-    def _stream(self, body: Dict[str, Any]) -> Iterator[Dict[str, Any]]:
-        with self._http.stream("POST", f"{self.url}/v1/chat/completions", json=body) as r:
-            if r.status_code != 200:
-                raise RuntimeError(f"The model answered {r.status_code}: {r.read()[:300]!r}")
-            for line in r.iter_lines():
+    def _stream(self, body: Dict[str, Any], timeout: Optional[float] = None) -> Iterator[Dict[str, Any]]:
+        # Closing the connection also stops the server.
+        # While the model reads the prompt nothing arrives, for minutes on a CPU, so
+        # the wait is cut into short steps that can end it.
+        async def lines():
+            limit = httpx.Timeout(timeout or 3600, connect=10)
+            async with httpx.AsyncClient(timeout=limit, trust_env=False) as http, \
+                    http.stream("POST", f"{self.url}/v1/chat/completions", json=body) as r:
+                if r.status_code != 200:
+                    raise RuntimeError(f"The model answered {r.status_code}: {(await r.aread())[:300]!r}")
+                async for line in r.aiter_lines():
+                    yield line
+
+        loop, source = asyncio.new_event_loop(), lines()
+
+        async def following():
+            step = asyncio.ensure_future(source.__anext__())
+            try:
+                while not (await asyncio.wait({step}, timeout=0.5))[0]:
+                    self.check()
+                return step.result()
+            except StopAsyncIteration:
+                return None
+            finally:
+                if not step.done():
+                    step.cancel()
+                    await asyncio.wait({step})
+
+        try:
+            while (line := loop.run_until_complete(following())) is not None:
                 if not line.startswith("data: ") or line == "data: [DONE]":
                     continue
                 chunk = json.loads(line[6:])
@@ -67,6 +95,9 @@ class LlamaServer:
                 self.cached = (chunk.get("timings") or {}).get("cache_n", self.cached)
                 if chunk.get("choices"):
                     yield chunk
+        finally:
+            loop.run_until_complete(source.aclose())
+            loop.close()
 
     # ── The fixed instructions, read once and kept on disk ────────────────────
 

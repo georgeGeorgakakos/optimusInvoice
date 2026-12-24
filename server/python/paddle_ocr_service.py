@@ -39,6 +39,8 @@ ENV: see paddle_ocr_engine.py and paddle_kie.py. Plus:
 
 from __future__ import annotations
 
+import asyncio
+import ctypes
 import logging
 import os
 import threading
@@ -46,7 +48,7 @@ import time
 from contextlib import asynccontextmanager
 from typing import Any, Dict
 
-from fastapi import FastAPI, File, Form, UploadFile
+from fastapi import FastAPI, File, Form, UploadFile, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -94,7 +96,7 @@ app.add_middleware(
 )
 
 # Serialise extraction — CPU inference + a single downstream llama-server slot.
-_sem = threading.Semaphore(1)
+_sem = asyncio.Semaphore(1)
 
 
 @app.get("/health")
@@ -113,8 +115,52 @@ def health():
     return JSONResponse(body, status_code=200)
 
 
+class Stopped(BaseException):
+    """Nobody waits for the answer any more. Not an Exception, so that no fallback catches it."""
+
+
+async def _until_gone(request: Request, fn, *args, on_stop=None):
+    """
+    Run a slow reading in a thread, and end it when the caller closes the
+    connection (the Stop button, or its time limit). The model stops at its next
+    step. A model that does not react within STOP_GRACE seconds is ended with the
+    whole service, which Docker starts again.
+    """
+    lock, thread = threading.Lock(), {}
+
+    def work():
+        thread["id"] = threading.get_ident()
+        try:
+            return fn(*args)
+        finally:
+            with lock:
+                ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.pop("id")), None)
+
+    if await request.is_disconnected():
+        raise HTTPException(499, "The request was cancelled")
+    job = asyncio.get_running_loop().run_in_executor(None, work)
+    while not (await asyncio.wait({job}, timeout=1))[0]:
+        if not await request.is_disconnected():
+            continue
+        log.info("The caller no longer waits, stopping the reading")
+        for _ in range(max(1, int(float(os.getenv("STOP_GRACE", "30")) / 5))):
+            if on_stop:
+                on_stop()
+            with lock:
+                if "id" in thread:
+                    ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread["id"]), ctypes.py_object(Stopped))
+            if (await asyncio.wait({job}, timeout=5))[0]:
+                job.exception()
+                log.info("The reading was stopped")
+                raise HTTPException(499, "The request was cancelled")
+        log.error("The model did not stop, restarting the service")
+        os._exit(1)
+    return job.result()
+
+
 @app.post("/extract-pdf")
 async def extract_pdf(
+    request: Request,
     file: UploadFile = File(...),
     engine_name: str = Form("paddle_ocr", alias="engine"),
     language: str = Form("el"),
@@ -136,26 +182,32 @@ async def extract_pdf(
             {"error": "model still loading"}, status_code=503
         )
 
-    with _sem:
-        try:
-            if is_pdf:
-                parsed = engine.parse_pdf_bytes(raw)
-            else:
-                parsed = engine.parse_image_bytes(raw)
-        except Exception as e:  # noqa: BLE001
-            log.error(f"[PaddleOCR-Service] parse failed: {e}", exc_info=True)
-            return JSONResponse({"error": f"parse failed: {e}"}, status_code=500)
+    async with _sem:
+        kie.STOP.clear()
+        # In a thread: on the event loop it would block /health and could not be stopped.
+        return await _until_gone(request, _read, raw, is_pdf, extract_invoice, filename, t0, on_stop=kie.STOP.set)
 
-        markdown = parsed.get("markdown") or parsed.get("text") or ""
-        structured = None
-        if extract_invoice not in ("0", "false", "False", ""):
-            try:
-                structured = kie.extract_invoice_json(
-                    markdown, reference_text=markdown
-                )
-            except Exception as e:  # noqa: BLE001
-                log.error(f"[PaddleOCR-Service] KIE failed: {e}", exc_info=True)
-                structured = None
+
+def _read(raw: bytes, is_pdf: bool, extract_invoice: str, filename: str, t0: float) -> JSONResponse:
+    try:
+        if is_pdf:
+            parsed = engine.parse_pdf_bytes(raw)
+        else:
+            parsed = engine.parse_image_bytes(raw)
+    except Exception as e:  # noqa: BLE001
+        log.error(f"[PaddleOCR-Service] parse failed: {e}", exc_info=True)
+        return JSONResponse({"error": f"parse failed: {e}"}, status_code=500)
+
+    markdown = parsed.get("markdown") or parsed.get("text") or ""
+    structured = None
+    if extract_invoice not in ("0", "false", "False", ""):
+        try:
+            structured = kie.extract_invoice_json(
+                markdown, reference_text=markdown
+            )
+        except Exception as e:  # noqa: BLE001
+            log.error(f"[PaddleOCR-Service] KIE failed: {e}", exc_info=True)
+            structured = None
 
     elapsed = round(time.perf_counter() - t0, 2)
     log.info(f"[PaddleOCR-Service] extract-pdf done: engine=paddle_ocr "

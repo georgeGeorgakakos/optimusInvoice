@@ -38,10 +38,12 @@ ENV (read here):
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import os
 import re
+import threading
 import time
 from typing import Any, Dict, Optional
 
@@ -261,9 +263,36 @@ def _wait_until_ready(max_wait: float) -> bool:
         waited = True
         log.info(f"[PaddleKIE] waiting for KIE llama-server to load "
                  f"(poll {KIE_LLM_READY_POLL}s)...")
-        time.sleep(KIE_LLM_READY_POLL)
+        _pause(KIE_LLM_READY_POLL)
     log.warning(f"[PaddleKIE] llama-server not ready after {max_wait}s — trying anyway")
     return False
+
+
+STOP = threading.Event()      # set when nobody waits for the answer any more
+
+
+class Stopped(BaseException):
+    """Not an Exception, so that no fallback catches it."""
+
+
+def _post(url: str, payload: Dict[str, Any], timeout: float) -> httpx.Response:
+    """Like httpx.post(), but ends at once when STOP is set. llama-server stops
+    writing as soon as the connection closes."""
+    async def go() -> httpx.Response:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            job = asyncio.ensure_future(client.post(url, json=payload))
+            while not (await asyncio.wait({job}, timeout=0.5))[0]:
+                if STOP.is_set():
+                    job.cancel()
+                    await asyncio.wait({job})
+                    raise Stopped()
+            return job.result()
+    return asyncio.run(go())
+
+
+def _pause(seconds: float) -> None:
+    if STOP.wait(seconds):
+        raise Stopped()
 
 
 def _post_chat(markdown: str) -> str:
@@ -284,12 +313,11 @@ def _post_chat(markdown: str) -> str:
 
     deadline = time.monotonic() + KIE_LLM_READY_WAIT
     while True:
-        with httpx.Client(timeout=KIE_LLM_TIMEOUT) as c:
-            r = c.post(url, json=payload)
+        r = _post(url, payload, KIE_LLM_TIMEOUT)
         if r.status_code == 503 and time.monotonic() < deadline:
             log.info(f"[PaddleKIE] llama-server 503 (loading), waiting "
                      f"{KIE_LLM_READY_POLL}s")
-            time.sleep(KIE_LLM_READY_POLL)
+            _pause(KIE_LLM_READY_POLL)
             continue
         r.raise_for_status()
         data = r.json()

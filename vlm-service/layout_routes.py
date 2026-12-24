@@ -100,6 +100,17 @@ def inspect(req: InspectRequest) -> Dict[str, Any]:
             "supplier_vat": party.get("supplier_vat"), "customer_vat": party.get("customer_vat")}
 
 
+class FoundRequest(BaseModel):
+    pdf_b64: str
+
+
+@router.post("/found")
+def found(req: FoundRequest) -> Dict[str, Any]:
+    data, pdf = _open(req.pdf_b64)
+    pdf.close()
+    return tf.read_found(data)
+
+
 @router.post("/read")
 def read(req: TemplateRequest) -> Dict[str, Any]:
     t0 = time.perf_counter()

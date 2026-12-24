@@ -1,4 +1,4 @@
-import { eq, desc, and, sql, gt } from "drizzle-orm";
+import { eq, desc, and, sql, gt, inArray } from "drizzle-orm";
 import {
     invoices,
     invoiceLineItems,
@@ -65,6 +65,7 @@ export async function getInvoicesByUserId(userId: number) {
             extractedData: invoices.extractedData,
             createdAt: invoices.createdAt,
             updatedAt: invoices.updatedAt,
+            approvedAt: invoices.approvedAt,
             processedAt: invoices.processedAt,
             queuedAt: invoices.queuedAt,
             startedAt: invoices.startedAt,
@@ -132,6 +133,13 @@ export async function getLineItemsByInvoiceId(invoiceId: number) {
         .select()
         .from(invoiceLineItems)
         .where(eq(invoiceLineItems.invoiceId, invoiceId));
+}
+
+/** One question for many invoices: over the network each one takes a while. */
+export async function getLineItemsOfInvoices(ids: number[]) {
+    const db = await getDb();
+    if (!db || !ids.length) return [];
+    return db.select().from(invoiceLineItems).where(inArray(invoiceLineItems.invoiceId, ids));
 }
 
 export async function deleteLineItemsByInvoiceId(invoiceId: number) {
@@ -1104,6 +1112,23 @@ export async function markInvoiceFailed(invoiceId: number, errorMessage: string)
         .where(eq(invoices.id, invoiceId));
 }
 
+/** Stopped by a person. An earlier complete reading stays as it was. */
+export async function markInvoiceStopped(invoiceId: number) {
+    const db = await getDb();
+    if (!db) throw new Error("Database not available");
+    const before = (await getLineItemsByInvoiceId(invoiceId)).length > 0;
+    await db
+        .update(invoices)
+        .set({
+            status: before ? "review_needed" : "pending",
+            errorMessage: before ? null : "Stopped",
+            progress: null,
+            batchId: null,
+            processedAt: new Date(),
+        } as any)
+        .where(eq(invoices.id, invoiceId));
+}
+
 /**
  * Re-queue an invoice for another attempt.
  * @param reset when true, also zeroes retryCount (used by the manual "Retry"
@@ -1289,7 +1314,7 @@ export async function getQueueStatus(userId: number) {
         .where(
             and(
                 eq(invoices.userId, userId),
-                sql`${invoices.status} IN ('completed','failed','review_needed')`
+                sql`(${invoices.status} IN ('completed','failed','review_needed') OR (${invoices.status} = 'pending' AND ${invoices.errorMessage} IS NOT NULL))`
             )
         )
         .orderBy(desc(invoices.processedAt))

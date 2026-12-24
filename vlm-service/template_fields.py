@@ -76,7 +76,7 @@ LABELS: Dict[str, List[str]] = {
     "withholding": ["παρακρατουμενοι", "παρακρατηση φορου", "παρακρατηση", "withholding"],
     "payable": ["πληρωτεο", "πληρωτεο ποσο", "τελικο πληρωτεο", "amount due", "total due"],
 }
-NAME_LABELS = ["επωνυμια", "ονομα", "name"]
+NAME_LABELS = ["επωνυμια", "ονομα", "name", "ονομ μο", "ονοματεπωνυμο"]
 VAT_LABELS = ["α φ μ", "αφμ", "vat number", "vat no", "tax id"]
 CUSTOMER_WORDS = ["πελατη", "πελατης", "παραληπτης", "λογαριασμος", "bill to", "customer", "client"]
 VAT_RATES = (24, 17, 13, 9, 6, 4, 0, 19, 20, 21, 22, 23, 25)
@@ -445,13 +445,73 @@ def _party_details(page, top: float) -> Tuple[Dict[str, str], Dict[str, str]]:
     return supplier, customer
 
 
-def _clearly_labelled(fields: List[Dict[str, Any]]) -> bool:
+# The end of a company's registered name, on normalised text (no accents, no dots).
+LEGAL_FORM = re.compile(r"(ανωνυμη (\S+ )?εταιρ[ει]*α|περιορισμενης ευθυνης|κεφαλαιουχικη εταιρ[ει]*α|"
+                        r"\bα ?ε( ?β ?ε)?|\bε ?π ?ε|\bι ?κ ?ε|\bο ?ε|\bε ?ε|\bs ?a|\bltd|\bgmbh|\bllc|\binc|\bplc)$")
+
+
+def _company_name(page, field: Optional[Dict[str, Any]]) -> Optional[str]:
+    """
+    The registered name printed just above the supplier's ΑΦΜ, when it ends with a
+    legal form: "… ΑΝΩΝΥΜΗ ΕΤΑΙΡΕΙΑ ΕΔΡΑ: …". Large shops print their brand as a
+    picture and their name only there.
+    """
+    if not field:
+        return None
+    box, blocks = _box(field, page), page_blocks(page, gap=0.9)
+    at = next((b for b in blocks if b["y0"] <= (box["y0"] + box["y1"]) / 2 <= b["y1"] and b["x0"] - 2 <= box["x0"] <= b["x1"]), None)
+    if not at:
+        return None
+    lines = [at]
+    for b in reversed(blocks[:blocks.index(at)]):
+        if b["row"] != lines[0]["row"] and abs(b["x0"] - at["x0"]) <= 8:
+            if lines[0]["y0"] - b["y0"] > 2.0 * (at["y1"] - at["y0"]) or len(lines) == 5:
+                break
+            lines.insert(0, b)
+    words, end = " ".join(b["text"] for b in lines).split(), 0
+    for i, w in enumerate(words[:30]):
+        if ":" in w or re.search(r"\d{5}", w):
+            break
+        if i and LEGAL_FORM.search(gc._norm(" ".join(words[:i + 1]))):
+            end = i + 1
+    return " ".join(words[:end]).strip(" ,-·") or None
+
+
+def _unclear(fields: List[Dict[str, Any]]) -> List[str]:
     """Arithmetic proves the amounts, but not the number, the date or the parties.
-    Without a clerk's template these need their usual printed label beside them."""
+    Without a clerk's template these need their usual printed label beside them.
+    Returns the ones that do not have it."""
     label = {f["key"]: (f.get("label") or {}).get("text", "") for f in fields}
     wanted = {"invoice_number": LABELS["invoice_number"], "invoice_date": LABELS["invoice_date"],
               "supplier_name": NAME_LABELS, "supplier_vat": VAT_LABELS}
-    return all(gc._norm(label.get(k, "")) in names for k, names in wanted.items())
+
+    def ok(text, known):        # "ΑΕ Α.Φ.Μ.:" too: the label is what stands right before the value
+        n = gc._norm(text)
+        return n in known or any(n.endswith(" " + k) for k in known)
+    return [k for k, known in wanted.items() if not ok(label.get(k, ""), known)]
+
+
+def _label_in_line(fields: List[Dict[str, Any]], doc: Dict[str, Any], vat: Any) -> None:
+    """"… ΑΤΤΙΚΗΣ Α.Φ.Μ.: 094077783 …": the label stands in one line with the address."""
+    text = (doc["fields"].get("supplier_vat") or {}).get("text") or ""
+    near = re.search(r"([^\W\d_][^:\d]{0,14}):?\s*(?:EL)?\s*" + re.escape(str(vat)), text)
+    if near and any(gc._norm(near.group(1)).endswith(k) for k in VAT_LABELS):
+        for f in fields:
+            if f["key"] == "supplier_vat":
+                f["label"] = {"text": "ΑΦΜ", "side": "left"}
+
+
+def _header(page, template: Dict[str, Any], doc: Dict[str, Any], invoice: Dict[str, Any]) -> List[str]:
+    """Completes the supplier's name, and returns the header fields that are not certain."""
+    _label_in_line(template["fields"], doc, invoice["supplierVat"])
+    unclear = _unclear(template["fields"])
+    if "supplier_name" in unclear:
+        company = _company_name(page, next((f for f in template["fields"] if f["key"] == "supplier_vat"), None))
+        if company:
+            invoice["supplier"] = invoice["issuer"]["name"] = company
+            unclear.remove("supplier_name")
+    invoice["_unsure"] = unclear
+    return unclear
 
 
 def read_auto(pdf_bytes: bytes) -> Optional[Dict[str, Any]]:
@@ -460,7 +520,9 @@ def read_auto(pdf_bytes: bytes) -> Optional[Dict[str, Any]]:
 
     {"complete": True, "invoice", ...}  everything is proven or clearly labelled
     {"complete": False, "invoice", "ask", ...}  lines and totals are proven; the
-                                       model only has to find the fields in "ask"
+                                       model only has to find the fields in "ask".
+                                       "ask" is empty when only a name is missing:
+                                       a clerk types that faster than a model reads
     None                               the model has to read the invoice
     Never raises.
     """
@@ -490,7 +552,9 @@ def read_auto(pdf_bytes: bytes) -> Optional[Dict[str, Any]]:
             invoice["recipient"].update(customer)
             invoice["supplierAddress"] = invoice["issuer"].get("address")
             invoice["_extraction_method"] = "auto_layout"
-            complete = doc["complete"] and _clearly_labelled(template["fields"])
+            unclear = _header(page, template, doc, invoice)
+            certain = doc["complete"] and not set(unclear) - {"supplier_name"}
+            complete = certain and not unclear
     except Exception as exc:
         log.warning("[Auto] skipped: %s", exc)
         return None
@@ -502,9 +566,30 @@ def read_auto(pdf_bytes: bytes) -> Optional[Dict[str, Any]]:
         log.info("[Auto] %s: %d lines and %d fields in %ss, no model used",
                  invoice["supplierVat"], len(doc["items"]), len(doc["fields"]), seconds)
     else:
-        out["ask"] = ["invoiceNumber", "invoiceDate", "issuerName", "issuerVat", "recipientName", "recipientVat"]
-        log.info("[Auto] lines and totals are proven in %ss, the model is asked for the header only", seconds)
+        out["ask"] = [] if certain else ["invoiceNumber", "invoiceDate", "issuerName", "issuerVat", "recipientName", "recipientVat"]
+        log.info("[Auto] lines and totals are proven in %ss, %s", seconds,
+                 "only the supplier's name is missing" if certain else "the number, the date or the ΑΦΜ is not clear")
     return out
+
+
+def read_found(pdf_bytes: bytes) -> Dict[str, Any]:
+    """
+    Whatever can be read without a model, proven or not, for an invoice that was
+    stopped or that failed. A person sees it and corrects it in Template Studio.
+    """
+    import pdfplumber
+    with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+        text = lt._pdf_text(pdf)
+        if len(text.strip()) <= 50:
+            return {"digital": False, "invoice": None}
+        page = pdf.pages[0]
+        template = lt.suggest_layout(page)
+        template["headings"] = lt.capture_headings(page, template["segments"], template["top"]) if template["detected"] else {}
+        template["fields"] = capture_fields(pdf, {**template, "fields": suggest_fields(pdf, template)})
+        doc = read_document(pdf, template)
+        invoice = build_invoice(doc, template, text)
+        _header(page, template, doc, invoice)
+        return {"digital": True, "invoice": {**invoice, "confidence": 40, "_extraction_method": "auto_layout_partial"}}
 
 
 HEADER_SYSTEM = "You read the header of an invoice. You answer only with JSON."
@@ -701,11 +786,12 @@ def suggest_fields(pdf, layout: Dict[str, Any], known: Optional[Dict[str, Any]] 
     for key, v in (("supplier_name", supplier), ("customer_name", customer)):
         pool = head
         if title:
-            below = lambda w: w[1]["y0"] >= title[1]["y0"] - 1 and w[1]["x0"] >= title[1]["x0"] - 40  # noqa: E731
+            below = lambda w: w[1]["y0"] >= title[1]["y0"] - 1 and title[1]["x0"] - 150 <= w[1]["x0"] <= title[1]["x1"] + 150  # noqa: E731
             pool = [w for w in head if below(w) == (key == "customer_name")]
         named = [w for w in pool if (l := label(w)) and _label_score(l["text"], NAME_LABELS) >= 0.5
                  and _is_label(w[0]) and _label_score(w[0], NAME_LABELS) < 0.5]
         exact = [w for w in head if _same("name", w[0], known.get(key))]
+        named.sort(key=lambda w: -_label_score(label(w)["text"], NAME_LABELS))
         got = (exact or named or [None])[0]
         if got:
             put(key, got)

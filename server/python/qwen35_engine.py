@@ -41,6 +41,7 @@ ENV (read here):
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import json
@@ -299,6 +300,33 @@ def _parse_json_output(text: str) -> Optional[Dict[str, Any]]:
     return repaired
 
 
+STOP = threading.Event()      # set when nobody waits for the answer any more
+
+
+class Stopped(BaseException):
+    """Not an Exception, so that no fallback catches it."""
+
+
+def _post(url: str, payload: Dict[str, Any], timeout: float) -> httpx.Response:
+    """Like httpx.post(), but ends at once when STOP is set. llama-server stops
+    writing as soon as the connection closes."""
+    async def go() -> httpx.Response:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            job = asyncio.ensure_future(client.post(url, json=payload))
+            while not (await asyncio.wait({job}, timeout=0.5))[0]:
+                if STOP.is_set():
+                    job.cancel()
+                    await asyncio.wait({job})
+                    raise Stopped()
+            return job.result()
+    return asyncio.run(go())
+
+
+def _pause(seconds: float) -> None:
+    if STOP.wait(seconds):
+        raise Stopped()
+
+
 def _post_chat(b64_png: str, max_tokens: int) -> str:
     """Single OpenAI-compatible multimodal chat request to the llama-server sidecar.
 
@@ -333,13 +361,12 @@ def _post_chat(b64_png: str, max_tokens: int) -> str:
     attempt = 0
     while True:
         attempt += 1
-        with httpx.Client(timeout=QWEN35_TIMEOUT) as client:
-            r = client.post(url, json=payload)
+        r = _post(url, payload, QWEN35_TIMEOUT)
         # 503 = model still loading / no slot yet → wait and retry, don't fail.
         if r.status_code == 503 and time.monotonic() < deadline:
             log.info(f"[Qwen35] sidecar 503 (loading), waiting {QWEN35_READY_POLL}s "
                      f"(attempt {attempt})")
-            time.sleep(QWEN35_READY_POLL)
+            _pause(QWEN35_READY_POLL)
             continue
         r.raise_for_status()
         data = r.json()
@@ -382,7 +409,7 @@ def wait_until_ready(max_wait: float) -> bool:
         waited = True
         log.info(f"[Qwen35] waiting for sidecar to load model "
                  f"(poll {QWEN35_READY_POLL}s)...")
-        time.sleep(QWEN35_READY_POLL)
+        _pause(QWEN35_READY_POLL)
     log.warning(f"[Qwen35] sidecar not ready after {max_wait}s — attempting anyway")
     return False
 

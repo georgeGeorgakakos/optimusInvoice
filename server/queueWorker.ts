@@ -51,10 +51,13 @@ import {
     requeueInvoice,
     requeueInvoiceNoPenalty,
     markInvoiceFailed,
+    markInvoiceStopped,
     recoverOrphanedProcessing,
     getInvoiceById,
 } from "./invoiceDb";
 import { processInvoiceById } from "./invoiceProcessor";
+import { isStopped, pause, runStoppable } from "./stopping";
+import { saveWhatWasFound } from "./actionNeeded";
 
 // ── Tunables (env-overridable) ───────────────────────────────────────────────
 const CONCURRENCY = Math.max(1, parseInt(process.env.WORKER_CONCURRENCY || "1", 10));
@@ -105,6 +108,20 @@ async function processOne(workerLabel: string): Promise<boolean> {
     if (!claim) return false; // queue empty
 
     const { id, userId } = claim;
+    await runStoppable(id, () => processClaimed(workerLabel, id, userId));
+    return true;
+}
+
+/** Ends an invoice that a person stopped. True when it was stopped. */
+async function finishStopped(workerLabel: string, id: number): Promise<boolean> {
+    if (!isStopped()) return false;
+    log(`${workerLabel} invoice #${id} stopped by the user`);
+    await saveWhatWasFound(id);
+    await markInvoiceStopped(id).catch(e => log(`could not mark #${id} as stopped: ${e?.message ?? e}`));
+    return true;
+}
+
+async function processClaimed(workerLabel: string, id: number, userId: number): Promise<boolean> {
     log(`${workerLabel} claimed invoice #${id} (user ${userId})`);
 
     try {
@@ -117,6 +134,7 @@ async function processOne(workerLabel: string): Promise<boolean> {
         log(`${workerLabel} invoice #${id} → ${result.finalStatus} (engine: ${result.engine ?? "?"})`);
         return true;
     } catch (err: any) {
+        if (await finishStopped(workerLabel, id)) return true;
         const message = err?.message ?? String(err);
 
         // ── VLM still warming up → DEFER, don't fail ─────────────────────────
@@ -127,8 +145,9 @@ async function processOne(workerLabel: string): Promise<boolean> {
         if (isVlmNotReady(err)) {
             log(`${workerLabel} invoice #${id} deferred — VLM warming up; re-queuing (no retry penalty) in ${VLM_WARMUP_BACKOFF_MS}ms`);
             if (VLM_WARMUP_BACKOFF_MS > 0) {
-                await new Promise(r => setTimeout(r, VLM_WARMUP_BACKOFF_MS));
+                await pause(VLM_WARMUP_BACKOFF_MS);
             }
+            if (await finishStopped(workerLabel, id)) return true;
             try {
                 await requeueInvoiceNoPenalty(id);
             } catch (e: any) {
@@ -155,15 +174,17 @@ async function processOne(workerLabel: string): Promise<boolean> {
             // Re-queue for another attempt after a short backoff.
             log(`${workerLabel} invoice #${id} will retry (attempt ${retryCount}/${MAX_RETRIES}) in ${RETRY_BACKOFF_MS}ms`);
             if (RETRY_BACKOFF_MS > 0) {
-                await new Promise(r => setTimeout(r, RETRY_BACKOFF_MS));
+                await pause(RETRY_BACKOFF_MS);
             }
+            if (await finishStopped(workerLabel, id)) return true;
             try { await requeueInvoice(id); } catch (e: any) {
                 log(`${workerLabel} re-queue failed for #${id}: ${e?.message ?? e}`);
                 await markInvoiceFailed(id, message).catch(() => {});
             }
         } else {
             // Exhausted retries → final failure.
-            log(`${workerLabel} invoice #${id} exhausted ${MAX_RETRIES} retries → failed`);
+            log(`${workerLabel} invoice #${id} failed for good`);
+            await saveWhatWasFound(id);
             await markInvoiceFailed(id, message).catch(() => {});
         }
         return true;

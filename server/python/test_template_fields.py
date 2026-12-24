@@ -276,3 +276,30 @@ def test_a_sentence_also_finds_a_misplaced_table():
         got = tf.assist(pdf, wrong, "Find the table", ask)
         assert "columns placed" in got["changes"][0] and "no model" in got["refused"][0]
         assert len(tf.lt.read_with_template(pdf, got)["items"]) == len(truth)
+
+
+@pytest.mark.parametrize("text, name", [
+    ("NEXT SHOPS ΜΟΝΟΠΡΟΣΩΠΗ ΑΝΩΝΥΜΗ ΕΤΑΙΡΕΙΑ ΕΔΡΑ: ΑΘΗΝΑ ΑΦΜ: 1", "NEXT SHOPS ΜΟΝΟΠΡΟΣΩΠΗ ΑΝΩΝΥΜΗ ΕΤΑΙΡΕΙΑ"),
+    ("ΔΕΙΓΜΑ Ε.Π.Ε. ΑΦΜ: 1", "ΔΕΙΓΜΑ Ε.Π.Ε."), ("Sample Trading Ltd VAT: 1", "Sample Trading Ltd"),
+    ("ΟΔΟΣ ΑΘΗΝΑΣ 90 ΑΦΜ: 1", None),
+])
+def test_company_name_ends_with_its_legal_form(monkeypatch, text, name):
+    from types import SimpleNamespace
+    block = {"text": text, "x0": 10, "x1": 500, "y0": 10, "y1": 20, "row": 0}
+    monkeypatch.setattr(tf, "page_blocks", lambda *a, **k: [block])
+    at = {"x0": .4, "x1": .5, "y0": .01, "y1": .02}
+    assert tf._company_name(SimpleNamespace(width=1000, height=1000), at) == name
+
+
+def test_the_model_is_not_asked_for_a_name_alone(monkeypatch):
+    monkeypatch.setattr(tf, "_unclear", lambda fields: ["supplier_name"])
+    monkeypatch.setattr(tf, "_company_name", lambda *a: None)
+    got = tf.read_auto(form()[0])
+    assert not got["complete"] and got["ask"] == [] and got["invoice"]["lineItems"]
+
+
+def test_a_stopped_invoice_still_shows_what_is_printed():
+    got = tf.read_found(form(wrong_total=10.0)[0])
+    inv = got["invoice"]
+    assert got["digital"] and inv["invoiceNumber"] == "Α 62" and inv["supplierVat"] == SUPPLIER and inv["lineItems"]
+    assert inv["_unsure"] == []

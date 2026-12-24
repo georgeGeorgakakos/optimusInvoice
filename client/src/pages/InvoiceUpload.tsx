@@ -398,6 +398,9 @@ export default function InvoiceUpload() {
       const rec = recentById.get(item.invoiceId);
       if (rec) {
         // finished (completed | review_needed | failed)
+        if (rec.status === "pending") {
+          return { ...item, status: "failed", error: "Stopped", progress: undefined };
+        }
         if (rec.status === "failed") {
           return { ...item, status: "failed", error: rec.errorMessage || "Processing failed", progress: undefined };
         }

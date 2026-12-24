@@ -199,3 +199,21 @@ The Python tests generate their own Greek invoices, including the style of the t
 | The lines add up to …, which is not printed | A line is missing, or the net column stands over another amount |
 
 Also check **Supplier ΑΦΜ**. Your own ΑΦΜ is on every invoice you receive, and the page warns when it is chosen.
+
+## Needs your action
+
+The Processing Queue lists every invoice that waits for a person, with what was found, what is missing, and one next step.
+
+| Mark | Meaning |
+|---|---|
+| Stopped | Someone pressed Stop. The values that can be read without a model are shown |
+| Not read | The reading failed. The reason is on the card |
+| To complete | A value is missing, has no clear label, or the amounts do not agree |
+| Products to choose | Everything was read, but a line has no ERP product |
+| Waiting for approval | Everything is ready |
+
+**Fix in Template Studio** opens the invoice there. When you confirm it with all needed fields placed, that invoice is read again with your template at once, also when the template is still learning. Scans cannot be fixed there: they need an engine that reads pictures.
+
+## Stop
+
+**Stop** is on each invoice in the queue and on the invoice page. **Stop all** also empties the queue. It works with every engine: the app closes the connection, and the engine ends at its next step. If a Qwen2.5-VL, Gemma, MinerU or PaddleOCR container does not react within 30 seconds (`STOP_GRACE`), it restarts itself, and Docker brings it back. An invoice that was already read keeps its earlier values.

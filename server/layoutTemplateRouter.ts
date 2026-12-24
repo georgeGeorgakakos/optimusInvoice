@@ -118,7 +118,7 @@ const templateInput = z.object({
         .default([]),
 });
 
-async function callService<T>(path: string, body: unknown, timeout = 60000): Promise<T> {
+export async function callService<T>(path: string, body: unknown, timeout = 60000): Promise<T> {
     let res: Response;
     try {
         res = await fetch(`${VLM_URL}/layout/${path}`, {
@@ -397,12 +397,20 @@ export const layoutTemplateRouter = router({
                           .map(k => [k, known[k] as string])
                   )
                 : null;
-            return confirmTemplate({
+            const saved = await confirmTemplate({
                 supplierVat: vat,
                 supplierName,
                 invoiceIds: ids,
                 layout: { ...captured, note, anySupplier, early, issuer },
             });
+            // The invoice in front of the clerk is finished with it too, when something
+            // was still open on it. A finished one keeps the clerk's own changes.
+            const { actionFor } = await import("./actionNeeded");
+            const { getLineItemsByInvoiceId, requeueInvoice } = await import("./invoiceDb");
+            const action = actionFor(invoice, await getLineItemsByInvoiceId(invoiceId));
+            const reread = read.complete && !!action && (action.open > 0 || action.reason === "stopped" || action.reason === "failed");
+            if (reread) await requeueInvoice(invoiceId, true);
+            return { ...saved, reread };
         }),
 
     setPaused: protectedProcedure

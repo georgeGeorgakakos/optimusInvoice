@@ -508,6 +508,10 @@ def _get_model_path(model_key: str) -> Optional[Path]:
 
 # ── SemanticExtractor ─────────────────────────────────────────────────────────
 
+class Stopped(RuntimeError):
+    """The time is up, or nobody waits for the answer any more."""
+
+
 class SemanticExtractor:
     """
     Runs a GGUF quantized LLM inside the container via llama-cpp-python
@@ -526,11 +530,13 @@ class SemanticExtractor:
         self._lock = threading.Lock()
         self._waiting = 0              # invoices or questions that need the model now
         self._reading = False          # True while an invoice is being read
+        self._stop = threading.Event() # set when the app has given up on the invoice
         self._load_attempts = 0        # bounded retries (was a permanent one-shot latch)
         self._available: Optional[bool] = None
         if TEXT_SERVICE_URL:
             from llama_http import LlamaServer
             self._server: Any = LlamaServer(TEXT_SERVICE_URL)
+            self._server.check = lambda: self._check(None)
         else:
             self._server = None
 
@@ -623,10 +629,45 @@ class SemanticExtractor:
             self._llm = None
             return False
 
-    def ask(self, system: str, prompt: str, schema: Dict[str, Any], max_tokens: int = 400) -> str:
+    def stop(self) -> None:
+        """End the reading that runs now. The model is then free for the next invoice."""
+        self._stop.set()
+
+    def _check(self, deadline: Optional[float]) -> None:
+        if self._stop.is_set():
+            raise Stopped("The reading was stopped.")
+        if deadline and time.perf_counter() > deadline:
+            raise Stopped("The model did not answer in time.")
+
+    def _read_ahead(self, messages: List[Dict[str, str]], deadline: Optional[float]) -> None:
+        """
+        Read the prompt in small steps, so that it can be stopped and its progress
+        is in the log. llama.cpp then skips what was read here. Only for Qwen's
+        chat format; the other models read it in one go.
+        """
+        llm = self._llm
+        if self._server or not str(self.model_key).lower().startswith("qwen"):
+            return
+        text = "".join(f"<|im_start|>{m['role']}\n{m['content']}<|im_end|>\n" for m in messages)
+        tokens = llm.tokenize(text.encode("utf-8"), add_bos=False, special=True)[:-4]
+        done = llm._input_ids[: llm.n_tokens].tolist()
+        same = next((i for i, (a, b) in enumerate(zip(done, tokens)) if a != b), min(len(done), len(tokens)))
+        llm.n_tokens = same
+        t0 = said = time.perf_counter()
+        for i in range(same, len(tokens), 64):
+            self._check(deadline)
+            llm.eval(tokens[i:i + 64])
+            now = time.perf_counter()
+            if now - said >= 20:
+                said = now
+                log.info(f"[Semantic] Reading: {min(i + 64, len(tokens))} of {len(tokens)} tokens, "
+                         f"{(min(i + 64, len(tokens)) - same) / (now - t0):.0f} tok/s")
+
+    def ask(self, system: str, prompt: str, schema: Dict[str, Any], max_tokens: int = 400, seconds: float = 170) -> str:
         """
         One short question to the loaded model, answered as JSON of `schema`
-        (Template Studio). Raises RuntimeError with a message for the user.
+        (Template Studio). Raises RuntimeError with a message for the user, also
+        when the answer is not there after `seconds`.
         """
         if self._server and not self.is_available():
             raise RuntimeError("No model is installed. Open Add-ons to download one.")
@@ -634,16 +675,23 @@ class SemanticExtractor:
             raise RuntimeError("The text model is not loaded yet. Try again in a few minutes.")
         if self._reading:
             raise RuntimeError("The model is reading an invoice now. Try again when the queue is empty.")
-        with self._urgent():
-            response = self._llm.create_chat_completion(
-                messages=[{"role": "system", "content": system}, {"role": "user", "content": prompt}],
-                max_tokens=max_tokens, temperature=0.0,
-                response_format={"type": "json_object", "schema": schema},
-            )
-            answer = response["choices"][0]["message"]["content"] or ""
-        if not (self._server and self._server.saved):
-            self.warm_up_soon()
-        return answer
+        deadline = time.perf_counter() + seconds
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": prompt}]
+        try:
+            with self._urgent(seconds):
+                self._stop.clear()
+                self._read_ahead(messages, deadline)
+                left = {"timeout": max(1.0, deadline - time.perf_counter())} if self._server else {}
+                parts = []
+                for chunk in self._llm.create_chat_completion(
+                        messages=messages, max_tokens=max_tokens, temperature=0.0, stream=True,
+                        response_format={"type": "json_object", "schema": schema}, **left):
+                    parts.append((chunk["choices"][0].get("delta") or {}).get("content") or "")
+                    self._check(deadline)
+                return "".join(parts)
+        finally:
+            if not (self._server and self._server.saved):
+                self.warm_up_soon()
 
     # ── Reading the fixed instructions ahead of time ──────────────────────────
     #
@@ -654,11 +702,15 @@ class SemanticExtractor:
     # it works in small steps, and what was read so far is not lost.
 
     @contextmanager
-    def _urgent(self):
+    def _urgent(self, seconds: float = -1):
         self._waiting += 1
         try:
-            with self._lock:
+            if not self._lock.acquire(timeout=seconds):
+                raise Stopped("The model is busy. Try again in a few minutes.")
+            try:
                 yield
+            finally:
+                self._lock.release()
         finally:
             self._waiting -= 1
 
@@ -723,6 +775,7 @@ class SemanticExtractor:
         try:
             with self._urgent():    # llama.cpp handles one request at a time
                 self._reading = True
+                self._stop.clear()
                 try:
                     if self._server:
                         try:
@@ -758,6 +811,9 @@ f"reading {st.get('prompt_tokens')} tok took {st.get('read_seconds')}s, "
             result["_semantic_elapsed"] = elapsed
             result["_semantic_model"]   = self.model_key
             return result
+        except Stopped:
+            log.info(f"[Semantic] Reading stopped after {time.perf_counter() - t0:.0f}s: the app no longer waits for it")
+            return self._regex_fallback(ocr_text)
         except Exception as e:
             log.error(f"[Semantic] Inference failed: {e} — falling back to regex")
             return self._regex_fallback(ocr_text)
@@ -819,16 +875,16 @@ f"reading {st.get('prompt_tokens')} tok took {st.get('read_seconds')}s, "
         # Streamed, to log separately how long reading and writing take.
         t0 = time.perf_counter()
         first, parts, out_tok, finish = None, [], 0, None
+        messages = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": prompt}]
+        self._read_ahead(messages, None)
         for chunk in self._llm.create_chat_completion(
-            messages=[
-                {"role": "system",  "content": SYSTEM_PROMPT},
-                {"role": "user",    "content": prompt},
-            ],
+            messages    = messages,
             max_tokens  = max_tokens,
             temperature = 0.0,    # deterministic
             stop        = ["```", "\n\n\n"],
             stream      = True,
         ):
+            self._check(None)
             choice = chunk["choices"][0]
             piece = (choice.get("delta") or {}).get("content")
             if piece:

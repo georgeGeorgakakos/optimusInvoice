@@ -1,7 +1,7 @@
 {
   "name": "optimus-invoice-desktop",
   "productName": "OptimusInvoice",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Reads supplier invoices and matches them to your ERP products",
   "author": { "name": "George Georgakakos", "email": "george.georgakakos@gmail.com" },
   "license": "MIT",

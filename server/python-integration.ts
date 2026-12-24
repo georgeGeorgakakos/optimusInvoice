@@ -14,6 +14,7 @@
  * and the best result is selected automatically.
  */
 
+import { StoppedError, stopSignal, throwIfStopped } from "./stopping";
 import { spawn } from "child_process";
 import path from "path";
 import fs from "fs/promises";
@@ -155,6 +156,8 @@ async function executePythonScript(
           new Error(`Python script ${scriptName} timed out after ${timeout}ms`)
       );
     }, timeout);
+    const onStop = () => { pythonProcess.kill(); reject(new StoppedError()); };
+    stopSignal()?.addEventListener("abort", onStop, { once: true });
 
     pythonProcess.on("close", code => {
       clearTimeout(timeoutId);
@@ -395,6 +398,13 @@ async function getVlmOcrText(
         done(() => reject(new Error(`Request timed out after ${baseTimeout}ms`)));
       }, baseTimeout);
 
+      const signal = stopSignal();
+      const onStop = () => {
+        clearTimeout(deadline);
+        req.destroy();                      // the service sees this and stops its model
+        done(() => reject(new StoppedError()));
+      };
+
       const req = http.request({
         hostname: serviceUrl.hostname,
         port: parseInt(serviceUrl.port || "8100"),
@@ -418,6 +428,8 @@ async function getVlmOcrText(
         clearTimeout(deadline);
         done(() => reject(err));
       });
+      if (signal?.aborted) return onStop();
+      signal?.addEventListener("abort", onStop, { once: true });
       form.pipe(req);
     });
 
@@ -473,10 +485,18 @@ async function getVlmOcrText(
       return null;
     }
   } catch (err: any) {
-    if (err?.name === "AbortError") {
+    if (err instanceof StoppedError) {
+      throw err;
+    } else if (err?.name === "AbortError") {
       console.warn(`[VLM] Request timed out`);
     } else {
       console.warn(`[VLM] Request failed: ${err?.message || err}`);
+    }
+    // The next try would take as long. "Template Studio" in the message also tells the queue not to repeat it.
+    const late = /timed out after (\d+)ms/.exec(err?.message ?? "");
+    if (late) {
+      problem = `The model needed more than ${Math.round(Number(late[1]) / 60000)} minutes, so the reading was stopped. ` +
+          "Place this supplier's fields once in Template Studio, and its invoices are read without a model.";
     }
     return null;
   }
@@ -883,7 +903,8 @@ function resolveCurrency(
 export async function classifyAndExtract(
     pdfPath: string,
     engineOverride?: string,
-    useNativeText: boolean = false
+    useNativeText: boolean = false,
+    invoiceId?: number
 ): Promise<{ classification: ClassificationResult; extraction: any }> {
   // ── 1. Require VLM — wait briefly for readiness, else DEFER (no fail) ─────
   // On host sleep/resume vlm needs minutes to reload models. requireVlmReady()
@@ -906,9 +927,10 @@ export async function classifyAndExtract(
       pdfPath,
       engineOverride ?? VLM_ENGINE,
       useNativeText,
-      await getActiveTemplatesPayload()
+      await getActiveTemplatesPayload(invoiceId)
   );
 
+  throwIfStopped();
   if (!vlmResult && problem) throw new Error(problem);
   if (!vlmResult || vlmResult.text.trim().length < 20) {
     throw new Error(
@@ -987,6 +1009,7 @@ export async function classifyAndExtract(
     clientVat: invoiceFields.clientVat,
     customer: { name: invoiceFields.client, vatNumber: invoiceFields.clientVat },
     withholdingTax: invoiceFields.withholdingTax ?? null,
+    _unsure: invoiceFields._unsure ?? null,
     // ── Full issuer / recipient objects from vlm_invoice_parser ──────
     issuer:    invoiceFields.issuer    ?? null,
     recipient: invoiceFields.recipient ?? null,

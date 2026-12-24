@@ -22,6 +22,8 @@ failing with OOM or connection errors.
 from __future__ import annotations
 
 import asyncio
+import ctypes
+import threading
 import base64
 import io
 import logging
@@ -30,7 +32,7 @@ import time
 from contextlib import asynccontextmanager
 from typing import Any, Dict
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 import gemma_vl_engine
@@ -129,6 +131,7 @@ async def health():
 
 @app.post("/extract-pdf")
 async def extract_pdf(
+        request:          Request,
         file:             UploadFile = File(...),
         engine:           str        = Form("gemma_vl_local"),
         language:         str        = Form("el"),
@@ -156,10 +159,53 @@ async def extract_pdf(
         raise HTTPException(503, f"Model not available: {err}")
 
     async with _extraction_sem:
-        return await _do_extract(file, language)
+        return await _do_extract(request, file, language)
 
 
-async def _do_extract(file: UploadFile, language: str) -> Dict[str, Any]:
+class Stopped(BaseException):
+    """Nobody waits for the answer any more. Not an Exception, so that no fallback catches it."""
+
+
+async def _until_gone(request: Request, fn, *args, on_stop=None):
+    """
+    Run a slow reading in a thread, and end it when the caller closes the
+    connection (the Stop button, or its time limit). The model stops at its next
+    step. A model that does not react within STOP_GRACE seconds is ended with the
+    whole service, which Docker starts again.
+    """
+    lock, thread = threading.Lock(), {}
+
+    def work():
+        thread["id"] = threading.get_ident()
+        try:
+            return fn(*args)
+        finally:
+            with lock:
+                ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.pop("id")), None)
+
+    if await request.is_disconnected():
+        raise HTTPException(499, "The request was cancelled")
+    job = asyncio.get_running_loop().run_in_executor(None, work)
+    while not (await asyncio.wait({job}, timeout=1))[0]:
+        if not await request.is_disconnected():
+            continue
+        log.info("The caller no longer waits, stopping the reading")
+        for _ in range(max(1, int(float(os.getenv("STOP_GRACE", "30")) / 5))):
+            if on_stop:
+                on_stop()
+            with lock:
+                if "id" in thread:
+                    ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread["id"]), ctypes.py_object(Stopped))
+            if (await asyncio.wait({job}, timeout=5))[0]:
+                job.exception()
+                log.info("The reading was stopped")
+                raise HTTPException(499, "The request was cancelled")
+        log.error("The model did not stop, restarting the service")
+        os._exit(1)
+    return job.result()
+
+
+async def _do_extract(request: Request, file: UploadFile, language: str) -> Dict[str, Any]:
     t0 = time.perf_counter()
     pdf_bytes = await file.read()
     log.info(f"[GemmaVL] Received {len(pdf_bytes)} bytes ({file.filename})")
@@ -196,10 +242,11 @@ async def _do_extract(file: UploadFile, language: str) -> Dict[str, Any]:
 
     # Inference happens in a thread executor so we don't block the event loop
     try:
-        loop = asyncio.get_event_loop()
-        result = await loop.run_in_executor(
-            None, gemma_vl_engine.extract_invoice_from_image, image, language, native_text or None
+        result = await _until_gone(
+            request, gemma_vl_engine.extract_invoice_from_image, image, language, native_text or None
         )
+    except HTTPException:
+        raise
     except Exception as e:
         log.exception("[GemmaVL] Inference failed")
         raise HTTPException(500, f"Inference failed: {e}")

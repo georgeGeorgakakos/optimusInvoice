@@ -6,13 +6,15 @@ vlm_service.py (port 8300) proxies qwen_vl_local requests here.
 """
 
 import asyncio
+import ctypes
+import threading
 import logging
 import os
 import time
 from contextlib import asynccontextmanager
 
 import uvicorn
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 import qwen_vl_engine
@@ -59,6 +61,49 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], all
 _semaphore = asyncio.Semaphore(1)  # serialise CPU inference — only one request at a time
 
 
+class Stopped(BaseException):
+    """Nobody waits for the answer any more. Not an Exception, so that no fallback catches it."""
+
+
+async def _until_gone(request: Request, fn, *args, on_stop=None):
+    """
+    Run a slow reading in a thread, and end it when the caller closes the
+    connection (the Stop button, or its time limit). The model stops at its next
+    step. A model that does not react within STOP_GRACE seconds is ended with the
+    whole service, which Docker starts again.
+    """
+    lock, thread = threading.Lock(), {}
+
+    def work():
+        thread["id"] = threading.get_ident()
+        try:
+            return fn(*args)
+        finally:
+            with lock:
+                ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.pop("id")), None)
+
+    if await request.is_disconnected():
+        raise HTTPException(499, "The request was cancelled")
+    job = asyncio.get_running_loop().run_in_executor(None, work)
+    while not (await asyncio.wait({job}, timeout=1))[0]:
+        if not await request.is_disconnected():
+            continue
+        log.info("The caller no longer waits, stopping the reading")
+        for _ in range(max(1, int(float(os.getenv("STOP_GRACE", "30")) / 5))):
+            if on_stop:
+                on_stop()
+            with lock:
+                if "id" in thread:
+                    ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread["id"]), ctypes.py_object(Stopped))
+            if (await asyncio.wait({job}, timeout=5))[0]:
+                job.exception()
+                log.info("The reading was stopped")
+                raise HTTPException(499, "The request was cancelled")
+        log.error("The model did not stop, restarting the service")
+        os._exit(1)
+    return job.result()
+
+
 def _extract_native_text(pdf_bytes: bytes) -> str:
     """
     Extract the PDF's embedded text layer via pdfplumber (fast, <1s for digital
@@ -97,6 +142,7 @@ async def health():
 
 @app.post("/extract-pdf")
 async def extract_pdf(
+        request: Request,
         file: UploadFile = File(...),
         engine: str = Form("qwen_vl_local"),
         language: str = Form("el"),
@@ -132,14 +178,15 @@ async def extract_pdf(
         log.info("[QwenVL-Service] No native text (scanned PDF) — model currency used as-is")
 
     async with _semaphore:
-        loop = asyncio.get_event_loop()
         try:
-            result = await loop.run_in_executor(
-                None,
+            result = await _until_gone(
+                request,
                 lambda: qwen_vl_engine.extract_invoice_from_pdf_bytes(
                     pdf_bytes, reference_text=native_text or None
                 )
             )
+        except HTTPException:
+            raise
         except Exception as exc:
             log.error(f"[QwenVL-Service] Extraction failed: {exc}", exc_info=True)
             return {

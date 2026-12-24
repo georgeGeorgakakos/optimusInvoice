@@ -208,9 +208,11 @@ export async function deleteTemplate(id: number): Promise<void> {
  * Active templates as the JSON the extraction service expects, or "" when there
  * are none. Never throws: a template problem must not stop an extraction.
  */
-export async function getActiveTemplatesPayload(): Promise<string> {
+export async function getActiveTemplatesPayload(invoiceId?: number): Promise<string> {
     try {
-        const active = (await listTemplates()).filter(t => t.status === "active");
+        // A clerk who confirmed a template on this very invoice has checked it there.
+        const active = (await listTemplates()).filter(t => t.status === "active" ||
+            (t.status === "learning" && invoiceId !== undefined && t.confirmedInvoiceIds.includes(invoiceId)));
         if (!active.length) return "";
         return JSON.stringify(
             active.map(t => ({

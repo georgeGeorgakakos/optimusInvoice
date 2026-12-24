@@ -33,13 +33,15 @@ the CPU / running out of RAM.
 from __future__ import annotations
 
 import asyncio
+import ctypes
 import logging
 import os
+import threading
 import time
 from contextlib import asynccontextmanager
 from typing import Any, Dict
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 import mineru_reader
@@ -102,8 +104,52 @@ async def health() -> Dict[str, Any]:
     }
 
 
+class Stopped(BaseException):
+    """Nobody waits for the answer any more. Not an Exception, so that no fallback catches it."""
+
+
+async def _until_gone(request: Request, fn, *args, on_stop=None):
+    """
+    Run a slow reading in a thread, and end it when the caller closes the
+    connection (the Stop button, or its time limit). The model stops at its next
+    step. A model that does not react within STOP_GRACE seconds is ended with the
+    whole service, which Docker starts again.
+    """
+    lock, thread = threading.Lock(), {}
+
+    def work():
+        thread["id"] = threading.get_ident()
+        try:
+            return fn(*args)
+        finally:
+            with lock:
+                ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.pop("id")), None)
+
+    if await request.is_disconnected():
+        raise HTTPException(499, "The request was cancelled")
+    job = asyncio.get_running_loop().run_in_executor(None, work)
+    while not (await asyncio.wait({job}, timeout=1))[0]:
+        if not await request.is_disconnected():
+            continue
+        log.info("The caller no longer waits, stopping the reading")
+        for _ in range(max(1, int(float(os.getenv("STOP_GRACE", "30")) / 5))):
+            if on_stop:
+                on_stop()
+            with lock:
+                if "id" in thread:
+                    ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread["id"]), ctypes.py_object(Stopped))
+            if (await asyncio.wait({job}, timeout=5))[0]:
+                job.exception()
+                log.info("The reading was stopped")
+                raise HTTPException(499, "The request was cancelled")
+        log.error("The model did not stop, restarting the service")
+        os._exit(1)
+    return job.result()
+
+
 @app.post("/extract-pdf")
 async def extract_pdf(
+        request: Request,
         file: UploadFile = File(...),
         # Accept the same form fields the other sidecars accept so the dispatcher
         # can call every container with one contract — we just ignore the ones that
@@ -129,10 +175,11 @@ async def extract_pdf(
         t0 = time.perf_counter()
         try:
             # Run the (blocking) MinerU pipeline off the event loop.
-            loop = asyncio.get_event_loop()
-            markdown = await loop.run_in_executor(
-                None, mineru_reader.extract_markdown_from_pdf_bytes, pdf_bytes
+            markdown = await _until_gone(
+                request, mineru_reader.extract_markdown_from_pdf_bytes, pdf_bytes
             )
+        except HTTPException:
+            raise
         except Exception as exc:  # noqa: BLE001
             log.error(f"[mineru-service] extraction failed: {exc}", exc_info=True)
             raise HTTPException(status_code=500, detail=f"mineru extraction failed: {exc}")

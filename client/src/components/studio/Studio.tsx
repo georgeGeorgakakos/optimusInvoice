@@ -1,4 +1,5 @@
 /** The editor: palette, page, prompt, and what the template can do so far. */
+import { useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { trpc } from "@/lib/trpc";
@@ -181,6 +182,7 @@ export default function Studio({ invoiceId }: { invoiceId: number }) {
     }, [undo, redo]);
 
     // ── Prompt ───────────────────────────────────────────────────────────────
+    const [, go] = useLocation();
     const [prompt, setPrompt] = useState("");
     const assist = trpc.layoutTemplates.assist.useMutation({
         onSuccess: r => {
@@ -202,6 +204,9 @@ export default function Studio({ invoiceId }: { invoiceId: number }) {
     const tried = triedOn === draft ? tryOut.data : undefined;
     const confirm = trpc.layoutTemplates.confirm.useMutation({
         onSuccess: t => {
+            if (t.reread) toast.success("This invoice is being read again with the template", {
+                action: { label: "Open invoice", onClick: () => go(`/invoices/${invoiceId}`) },
+            });
             toast.success(
                 t.status === "active" ? `Template active for ${t.supplierName}` : `Saved. ${t.required - t.confirmations} more invoices to go`
             );

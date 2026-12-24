@@ -16,6 +16,7 @@
  */
 
 import DashboardLayout from "@/components/DashboardLayout";
+import { ActionCard, StopButton } from "@/components/ActionCard";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
 import {
@@ -25,14 +26,13 @@ import {
     AlertCircle,
     XCircle,
     RefreshCw,
-    Ban,
     Layers,
     Cpu,
     ArrowRight,
     ListChecks,
 } from "lucide-react";
 import { useLocation } from "wouter";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 
 // ── Status visual config (aligned with InvoiceList.tsx) ──────────────────────
@@ -78,12 +78,18 @@ export default function ProcessingQueue() {
     );
 
     const retryMut = trpc.invoices.retry.useMutation();
-    const cancelMut = trpc.invoices.cancelQueued.useMutation();
+    const actions = trpc.invoices.actions.useQuery(undefined, { refetchInterval: 5000 });
+    const [showAll, setShowAll] = useState(false);
+    const refresh = () => { refetch(); actions.refetch(); };
+    const waiting = actions.data ?? [];
+    const waitingIds = new Set(waiting.map(a => a.invoiceId));
 
     const counts = (data?.counts ?? {}) as Record<string, number>;
     const active = (data?.active ?? []) as any[];
-    const recent = (data?.recent ?? []) as any[];
+    const recentAll = (data?.recent ?? []) as any[];
     const batches = (data?.batches ?? []) as any[];
+
+    const recent = recentAll.filter(i => !waitingIds.has(i.id));       // shown once
 
     const activeCount = (Number(counts.queued) || 0) + (Number(counts.processing) || 0);
 
@@ -91,23 +97,9 @@ export default function ProcessingQueue() {
         try {
             await retryMut.mutateAsync({ invoiceId: id });
             toast.success("Invoice re-queued for processing");
-            refetch();
+            refresh();
         } catch (err: any) {
             toast.error(err.message || "Retry failed");
-        }
-    };
-
-    const handleCancel = async (id: number) => {
-        try {
-            const res = await cancelMut.mutateAsync({ invoiceId: id });
-            if ((res as any)?.cancelled) {
-                toast.success("Removed from queue");
-            } else {
-                toast.info("Could not cancel (already processing?)");
-            }
-            refetch();
-        } catch (err: any) {
-            toast.error(err.message || "Cancel failed");
         }
     };
 
@@ -140,7 +132,7 @@ export default function ProcessingQueue() {
                         variant="outline"
                         size="sm"
                         className="text-xs h-9 gap-1.5"
-                        onClick={() => refetch()}
+                        onClick={refresh}
                     >
                         <RefreshCw className="h-3.5 w-3.5" /> Refresh
                     </Button>
@@ -195,9 +187,12 @@ export default function ProcessingQueue() {
 
                 {/* Active queue (queued + processing) */}
                 <div className="space-y-2">
-                    <h2 className="text-sm font-semibold text-slate-700">
-                        Active {activeCount > 0 && <span className="text-slate-400">({activeCount})</span>}
-                    </h2>
+                    <div className="flex min-h-9 items-center justify-between">
+                        <h2 className="text-sm font-semibold text-slate-700">
+                            Active {activeCount > 0 && <span className="text-slate-500">({activeCount})</span>}
+                        </h2>
+                        {active.length > 1 && <StopButton onStopped={refresh} />}
+                    </div>
 
                     {isLoading ? (
                         <div className="flex items-center justify-center py-12">
@@ -268,22 +263,28 @@ export default function ProcessingQueue() {
                       {cfg.label}
                     </span>
 
-                                        {/* Cancel — only when queued (not yet processing) */}
-                                        {inv.status === "queued" && (
-                                            <button
-                                                onClick={() => handleCancel(inv.id)}
-                                                className="h-7 w-7 rounded-lg flex items-center justify-center text-slate-300 hover:text-red-500 hover:bg-red-50 transition-all shrink-0"
-                                                title="Remove from queue"
-                                            >
-                                                <Ban className="h-3.5 w-3.5" />
-                                            </button>
-                                        )}
+                                        <StopButton invoiceId={inv.id} stopping={inv.progress === "Stopping"} onStopped={refresh} />
                                     </div>
                                 );
                             })}
                         </div>
                     )}
                 </div>
+
+                {/* What a person has to do. The rest stays under "Recently finished". */}
+                {waiting.length > 0 && (
+                    <section className="space-y-2" aria-label="Needs your action">
+                        <h2 className="text-sm font-semibold text-slate-700">
+                            Needs your action <span className="text-slate-500">({waiting.length})</span>
+                        </h2>
+                        {(showAll ? waiting : waiting.slice(0, 5)).map(a => <ActionCard key={a.invoiceId} action={a} onChanged={refresh} />)}
+                        {waiting.length > 5 && (
+                            <Button variant="ghost" size="sm" onClick={() => setShowAll(v => !v)}>
+                                {showAll ? "Show fewer" : `Show all ${waiting.length}`}
+                            </Button>
+                        )}
+                    </section>
+                )}
 
                 {/* Recently finished */}
                 {recent.length > 0 && (

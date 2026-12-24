@@ -31,6 +31,7 @@
  *   • server/routers.ts      → `process` enqueues
  */
 
+import { isStopped, throwIfStopped } from "./stopping";
 import {
     writeExtraction,
 } from "./extractionExporter";
@@ -99,7 +100,6 @@ export async function processInvoiceById(
         // Timing shown per invoice in the UI (detail page + list column).
         const timingStartedAt = new Date();
         await report("Starting extraction");
-        await deleteLineItemsByInvoiceId(invoiceId);
 
         // ── Read engine + extraction preferences from user config ──────
         let engineToUse: string | undefined = undefined;
@@ -143,7 +143,9 @@ export async function processInvoiceById(
         await report("Classifying & extracting (OCR/VLM)");
         const tExtract0 = Date.now();
         const { classification, extraction: extractionResult } =
-            await classifyAndExtract(tempPath, engineToUse, useNativeText);
+            await classifyAndExtract(tempPath, engineToUse, useNativeText, invoiceId);
+        throwIfStopped();       // the last moment to stop: from here the result is saved
+        await deleteLineItemsByInvoiceId(invoiceId);
         const extractionSeconds = Math.round((Date.now() - tExtract0) / 100) / 10;
         const docType = classification.documentType;
         const handling = classification.handling;
@@ -374,6 +376,7 @@ export async function processInvoiceById(
                 _vlm_engine: (extractionResult as any)._vlm_engine,
                 _vlm_extraction_method: (extractionResult as any)._vlm_extraction_method,
                 _vlm_raw_text: (extractionResult as any)._vlm_raw_text,
+                _unsure: (extractionResult as any)._unsure ?? null,       // header values without a clear label
                 // Supplier template (Template Studio): { id, vat, used, lines, reasons } or null
                 _layout_template: (extractionResult as any)._layout_template ?? null,
                 // ── Timing (UI: "Processing time"). total = processedAt − startedAt
@@ -587,6 +590,7 @@ export async function processInvoiceById(
         // can decide whether to retry. We still emit the failure notification to
         // preserve the original user-facing behaviour, then re-throw so the
         // worker records the error.
+        if (isStopped()) throw error;           // the person knows
         const { createNotification: createFailNotif } = await import(
             "./invoiceDb"
             );

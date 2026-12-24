@@ -14,6 +14,7 @@ import { useProductsChanged } from "@/components/products/ProductsTable";
 import { tellChoice } from "@/components/products/WaitingLines";
 import DuplicateNotice, { useDuplicates } from "@/components/DuplicateNotice";
 import { savedClerkName } from "@/lib/clerkName";
+import { ActionCard, StopButton } from "@/components/ActionCard";
 import { getProcessingTiming, fmtDuration, durationTone } from "@/lib/processingTime";
 import ProcessingTimeline from "@/components/ProcessingTimeline";
 import {
@@ -708,6 +709,8 @@ export default function InvoiceDetail() {
   // True while the worker is actively handling this invoice (drives the banner).
   const liveStatus = (data?.invoice as any)?.status as string | undefined;
   const isProcessing = liveStatus === "queued" || liveStatus === "processing";
+  const actions = trpc.invoices.actions.useQuery(undefined, { enabled: !!liveStatus && !isProcessing });
+  const action = actions.data?.find(a => a.invoiceId === Number(id));
 
   // Elapsed time since the worker started (real, from startedAt) — for display.
   const [, forceTick] = useState(0);
@@ -1165,6 +1168,11 @@ export default function InvoiceDetail() {
               </div>
           )}
 
+          {/* ═══ WHAT IS STILL OPEN ═══ */}
+          {!isProcessing && action && !["products", "approve"].includes(action.reason) && (
+              <ActionCard action={action} inInvoice onChanged={() => { refetch(); actions.refetch(); }} />
+          )}
+
           {/* ═══ PROCESSING PROGRESS (real worker status) ═══ */}
           {isProcessing && (() => {
             const inv: any = data?.invoice;
@@ -1213,6 +1221,7 @@ export default function InvoiceDetail() {
                       <Clock className="h-3 w-3" />
                       {isQueued ? `queued ${fmtT(elapsedSec)}` : fmtT(elapsedSec)}
                     </div>
+                    <StopButton invoiceId={Number(id)} stopping={inv?.progress === "Stopping"} onStopped={() => refetch()} />
                   </div>
 
                   {/* Indeterminate bar — we don't fake a percentage. A subtle moving
