@@ -1,5 +1,7 @@
 # OptimusInvoice for Windows and Linux
 
+[← All guides](../README.md#guides)
+
 One installer per system. No Docker, Node.js, Python or database server on the PC.
 
 | System | File | Install |

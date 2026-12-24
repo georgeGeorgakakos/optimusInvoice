@@ -1,5 +1,7 @@
 # Template Studio
 
+[← All guides](../README.md#guides)
+
 Teach OptimusInvoice a supplier's invoice once. The next digital invoices from that supplier are read in under a second, without an AI model.
 
 ![Template Studio with a finished template](figures/template_studio.png)

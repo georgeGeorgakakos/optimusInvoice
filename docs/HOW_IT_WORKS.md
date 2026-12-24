@@ -1,5 +1,7 @@
 # How OptimusInvoice works, and what calls what
 
+[← All guides](../README.md#guides)
+
 This guide follows an invoice through the system and names the code behind every action. To *use* Template Studio, read [TEMPLATE_STUDIO.md](TEMPLATE_STUDIO.md).
 
 1. [The parts](#1-the-parts)

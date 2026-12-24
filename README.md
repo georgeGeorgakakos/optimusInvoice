@@ -29,6 +29,34 @@ PDF in → OCR / vision models → validated invoice JSON → product matching w
 
 ---
 
+## Guides
+
+| I want to… | Open |
+|---|---|
+| **Start here:** see how it works and what each button calls | **[How it works](docs/HOW_IT_WORKS.md)** |
+| Teach the app a supplier's invoice, or fix one that waits for me | [Template Studio](docs/TEMPLATE_STUDIO.md) |
+| Install it on Windows or Linux without Docker | [Desktop app](docs/DESKTOP.md) |
+| Run it with Docker | [Deployment](#15-deployment) |
+| Understand the savings on the Dashboard, or calculate the ROI | [Savings and ROI](docs/SAVINGS_AND_ROI.md) |
+| Find out why something does not work | [Operations & health](#17-operations--health) |
+
+<details>
+<summary><b>All other guides</b></summary>
+
+| Topic | Guides |
+|---|---|
+| **Database** | [OptimusDB backend](docs/DATABASE_BACKENDS.md) |
+| **Reading invoices** | [Document handling](docs/OptimusInvoice_docHandling.md) · [Backend pipeline](docs/BACKEND_PIPELINE.md) · [Line-item geometry](docs/OptimusInvoice_LineItemExtractionGeometry.md) |
+| **Engines and models** | [Engine routing](architecture.md) · [AI extraction stack](docs/OptimusInvoiceVLMAIExtractionStack.md) · [Model versions](docs/MODEL_VERSIONS.md) · [Gemma backends](docs/GEMMA_BACKENDS.md) · [Why llama.cpp](docs/WHY_LLAMA_CPP.md) |
+| **Development** | [Technical documentation](docs/OptimusInvoice_TechnicalDoc.md) · [Build output](docs/BUILD_OUTPUT.md) · [Planned features](BACKEND_FEATURE_SPECS.md) · [Model benchmark](vLMBenchmark/README.md) |
+| **History** | [First VLM architecture](docs/VLM_ARCHITECTURE.md) |
+
+Some of these describe earlier versions. The [documentation map](#5-documentation-map) says how current each one is.
+
+</details>
+
+---
+
 ## Contents
 
 | | | |
@@ -381,9 +409,12 @@ flowchart LR
     P --> P3["Line-item geometry"]
     P --> P4["Technical doc"]
     P --> P5["Template Studio"]
+    P --> P6["HOW_IT_WORKS"]
+    P --> P7["SAVINGS_AND_ROI"]
     O --> O1["BUILD_OUTPUT"]
     O --> O2["CommandHowTo.txt"]
     O --> O3["DATABASE_BACKENDS"]
+    O --> O4["DESKTOP"]
     F --> F1["BACKEND_FEATURE_SPECS"]
     F --> F2["vLMBenchmark README"]
     style R fill:#E8472A,color:#fff,stroke:#E8472A
@@ -394,6 +425,8 @@ flowchart LR
 | [`docs/demo/decentralized-retail.html`](docs/demo/decentralized-retail.html) | Interactive simulation of the L3 retail design (§3) | 🟢 New |
 | [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md) | **Start here.** How an invoice moves through the system, and which code each button calls | 🟢 New |
 | [`docs/TEMPLATE_STUDIO.md`](docs/TEMPLATE_STUDIO.md) | Template Studio: how to teach a supplier, what is checked, limits, API | 🟢 New |
+| [`docs/SAVINGS_AND_ROI.md`](docs/SAVINGS_AND_ROI.md) | How the Dashboard estimates time and cost saved, what it leaves out, and how to calculate a real ROI | 🟢 New |
+| [`docs/DESKTOP.md`](docs/DESKTOP.md) | The desktop app for Windows and Linux: installing, Add-ons, building the installers | 🟢 New |
 | [`architecture.md`](architecture.md) | Engine → container routing, proxy URLs per deploy path, why Qwen / Gemma are separate, CPU timings | 🟡 Covers surya, got_ocr2, semantic, qwen_vl_local, gemma. Missing qwen3vl, qwen35, mineru, paddle |
 | [`docs/OptimusInvoiceVLMAIExtractionStack.md`](docs/OptimusInvoiceVLMAIExtractionStack.md) | Container topology, routing, models & versions, engine selection, native-text switch, tuning, deploy (Mermaid) | 🟡 Jun 2026, 5-container era. Lists Gemma as broken |
 | [`docs/MODEL_VERSIONS.md`](docs/MODEL_VERSIONS.md) | Exact library versions read from running containers, and **why** each model was chosen | 🟡 Verified 2026-06-20. Needs Qwen3-VL, Qwen3.5, MinerU, Paddle rows |
@@ -681,7 +714,7 @@ Each deployment serves **one receiving client** (the operator, e.g. METRO or Fer
 |---|---|---|
 | `/` | Home | Landing page |
 | *(no session)* | Starting screen | Split layout with the IMU / ICCS affiliation. Without OAuth it signs in automatically; if the database isn't reachable it offers a retry instead of a 404 |
-| `/dashboard` | Dashboard | Automation rate, analytics, pending approvals, KB stats |
+| `/dashboard` | Dashboard | Time and cost saved ([how it is calculated](docs/SAVINGS_AND_ROI.md)), automation rate, analytics, pending approvals, KB stats |
 | `/invoices/upload` | Upload | Drag-and-drop multi-file, live queue status per file |
 | `/queue` | Processing Queue | Live progress, engine used, retry / cancel |
 | `/invoices` | Invoice List | Filters, bulk select → process / approve / delete, export |
@@ -1034,7 +1067,7 @@ When something changes, update the matching section:
 | env vars | §16, `.env.example`, the `.env` template in `deployDockerFull.ps1` |
 | the OptimusDB service | §6.1, §6.2, §17 |
 | Template Studio | [TEMPLATE_STUDIO.md](docs/TEMPLATE_STUDIO.md) |
-| a doc in `docs/` | §5 status column |
+| a doc in `docs/` | the **Guides** menu at the top, and the §5 status column |
 
 The figures in `docs/figures/readme_*.svg` are hand-written SVG (no build step) and open in any editor. Mermaid blocks render natively on GitHub.
 
