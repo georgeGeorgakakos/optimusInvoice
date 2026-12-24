@@ -15,6 +15,8 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import type { Invoice } from "../drizzle/schema";
 import { protectedProcedure, router } from "./_core/trpc";
+import { LINE_KINDS, type LineExample, type LineKind } from "@shared/lineMeaning";
+import { knowledgePayload, nameSupplier, remember, type Learned } from "./knowledgeDb";
 import {
     COLUMN_LABELS,
     FIELD_KEYS,
@@ -47,7 +49,7 @@ interface InspectResponse {
     /** Where the two ΑΦΜ stand on the page decides who is who. */
     supplier_vat?: string | null;
     customer_vat?: string | null;
-    layout: { segments: LayoutSegment[]; top: number; detected: boolean; fields: LayoutField[] };
+    layout: { segments: LayoutSegment[]; top: number; detected: boolean; fields: LayoutField[]; lines?: LineKind };
 }
 
 interface TemplateLine {
@@ -60,12 +62,16 @@ interface TemplateLine {
     totalPrice: number | null;
     vatRate: number | null;
     ok: boolean;
+    /** The numbers as printed: with "gross" they include VAT. */
+    printed?: { quantity: number | null; price: number | null; amount: number | null };
 }
 
 interface FieldReading {
     text: string;
     value: string | number | null;
     ok: boolean;
+    /** Not printed, but certain: no VAT where net and total are the same. */
+    derived?: boolean;
     /** The printed label that the field follows. */
     label: string | null;
     /** Where the value was found, and on which page (from 0). */
@@ -89,6 +95,30 @@ interface ReadResponse {
 interface PreviewResponse extends ReadResponse {
     headings: Record<string, string>;
     captured: LayoutField[];
+    /** Labels and headings that the app did not know. Saved when the clerk confirms. */
+    learn: Learned[];
+    /** Entries of the knowledge that were needed to read this invoice. */
+    knowledge: number[];
+}
+
+interface MeaningsResponse {
+    meanings: { lines: LineKind; fits: boolean; complete: boolean; why: string; example: LineExample | null }[];
+    best: LineKind | null;
+}
+
+export interface SuggestState {
+    state: "none" | "running" | "done" | "failed" | "stopped";
+    model?: string;
+    seconds?: number;
+    error?: string;
+    result?: {
+        fields: { key: LayoutField["key"]; text: string; value: string | number | null; ok: boolean; box: LayoutField }[];
+        segments: LayoutSegment[];
+        top: number;
+        lines: LineKind;
+        /** Who found the table: the app by arithmetic, the model, or nobody. */
+        table: "app" | "model" | "none";
+    };
 }
 
 interface AssistResponse {
@@ -116,10 +146,13 @@ const templateInput = z.object({
         .max(FIELD_KEYS.length)
         .refine(f => new Set(f.map(x => x.key)).size === f.length, "A field is placed twice")
         .default([]),
+    lines: z.enum(LINE_KINDS).default("unit"),
 });
 
 export async function callService<T>(path: string, body: unknown, timeout = 60000): Promise<T> {
     let res: Response;
+    // Every reading uses what people taught the app.
+    if (body && typeof body === "object" && "pdf_b64" in body) body = { ...body, knowledge: await knowledgePayload() };
     try {
         res = await fetch(`${VLM_URL}/layout/${path}`, {
             method: "POST",
@@ -243,7 +276,7 @@ export const layoutTemplateRouter = router({
             const saved = [];
             for (const vat of vats) {
                 // Your own ΑΦΜ is on every invoice you receive. Its template is not for this supplier.
-                if (vat === customerVat && vats.length > 1) continue;
+                if (vat === customerVat) continue;
                 const t = await getTemplateByVat(vat);
                 if (t) saved.push(t);
             }
@@ -252,7 +285,7 @@ export const layoutTemplateRouter = router({
             if (saved[0]?.fields.length && page.digital) {
                 const t = saved[0];
                 const found = await callService<ReadResponse>("try", {
-                    pdf_b64, segments: t.segments, top: t.top, fields: t.fields, headings: t.headings,
+                    pdf_b64, segments: t.segments, top: t.top, fields: t.fields, headings: t.headings, lines: t.lines,
                 });
                 saved[0] = {
                     ...t,
@@ -265,8 +298,19 @@ export const layoutTemplateRouter = router({
                     }),
                 };
             }
+            // Another location can have taught this supplier already.
+            let offer = null;
+            const own = new Set(saved.map(t => t.supplierVat));
+            const wanted = vats.filter(v => v !== customerVat && !own.has(v));
+            if (wanted.length) {
+                try {
+                    const { listOffers } = await import("./sharedKnowledge");
+                    offer = (await listOffers()).find(o => o.type === "template" && wanted.includes(o.vat ?? "")) ?? null;
+                } catch { /* the node is not reachable: teach it here */ }
+            }
             return {
                 ...page,
+                offer,
                 vats,
                 issuerVat,
                 customerVat,
@@ -309,6 +353,7 @@ export const layoutTemplateRouter = router({
                         top: template.top,
                         fields: taught.captured,
                         headings: taught.headings,
+                        lines: template.lines,
                     });
                     if (!got.vats.includes(vat)) continue;
                     const text = (k: string) => (got.fields[k]?.ok ? got.fields[k].value : null);
@@ -345,6 +390,23 @@ export const layoutTemplateRouter = router({
             return callService<AssistResponse>("assist", { pdf_b64, ...rest }, 300000);
         }),
 
+    /** The four things a line can mean, each tried on this invoice. */
+    meanings: protectedProcedure.input(templateInput).query(async ({ input, ctx }) => {
+        const { pdf_b64 } = await loadInvoice(input.invoiceId, ctx.user.id);
+        const { invoiceId: _, ...template } = input;
+        return callService<MeaningsResponse>("meanings", { pdf_b64, ...template });
+    }),
+
+    // ── A model points at the fields. It runs in the background: minutes on a CPU ──
+    suggest: protectedProcedure.input(z.object({ invoiceId: z.number().int().positive() })).mutation(async ({ input, ctx }) => {
+        const { pdf_b64 } = await loadInvoice(input.invoiceId, ctx.user.id);
+        return callService<SuggestState>("suggest", { pdf_b64, key: `${ctx.user.id}:${input.invoiceId}` });
+    }),
+    suggestState: protectedProcedure.input(z.object({ invoiceId: z.number().int().positive() })).query(({ input, ctx }) =>
+        callService<SuggestState>("suggest/state", { key: `${ctx.user.id}:${input.invoiceId}` })),
+    suggestStop: protectedProcedure.input(z.object({ invoiceId: z.number().int().positive() })).mutation(({ input, ctx }) =>
+        callService<SuggestState>("suggest/stop", { key: `${ctx.user.id}:${input.invoiceId}` })),
+
     confirm: protectedProcedure
         .input(
             templateInput.extend({
@@ -368,7 +430,7 @@ export const layoutTemplateRouter = router({
                 throw new TRPCError({ code: "BAD_REQUEST", message: read.reasons.join(". ") });
             }
             const captured = {
-                segments: template.segments, top: template.top, fields: read.captured, headings: read.headings,
+                segments: template.segments, top: template.top, fields: read.captured, headings: read.headings, lines: template.lines,
             };
             if (anySupplier && !(read.complete && read.fields.supplier_name?.ok && read.fields.supplier_vat?.ok)) {
                 throw new TRPCError({
@@ -403,6 +465,10 @@ export const layoutTemplateRouter = router({
                 invoiceIds: ids,
                 layout: { ...captured, note, anySupplier, early, issuer },
             });
+            // New labels and headings are knowledge too: seen at more suppliers, they help with unknown ones.
+            for (const entry of read.learn ?? []) await remember(entry, { vat, name: supplierName });
+            await nameSupplier(vat, supplierName);
+            void import("./sharedInvoices").then(m => m.syncNow());
             // The invoice in front of the clerk is finished with it too, when something
             // was still open on it. A finished one keeps the clerk's own changes.
             const { actionFor } = await import("./actionNeeded");
@@ -411,7 +477,7 @@ export const layoutTemplateRouter = router({
             const action = actionFor(invoice, lines);
             const reread = read.complete && !!action && (action.open > 0 || !lines.length);
             if (reread) await requeueInvoice(invoiceId, true);
-            return { ...saved, reread };
+            return { ...saved, reread, learned: (read.learn ?? []).map(l => l.says) };
         }),
 
     setPaused: protectedProcedure

@@ -15,27 +15,35 @@ from __future__ import annotations
 import base64
 import io
 import time
+from contextlib import contextmanager
 from typing import Any, Dict, List
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+import layout_suggest
 import layout_template as lt
+import reading_knowledge as kn
 import template_fields as tf
 
 router = APIRouter(prefix="/layout", tags=["layout"])
 
 
-class InspectRequest(BaseModel):
+class Request_(BaseModel):
+    """What every request carries: the PDF, and what people taught the app (reading_knowledge.py)."""
     pdf_b64: str
+    knowledge: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class InspectRequest(Request_):
     known: Dict[str, Any] = Field(default_factory=dict)     # values from an earlier reading
 
 
-class TemplateRequest(BaseModel):
-    pdf_b64: str
+class TemplateRequest(Request_):
     segments: List[Dict[str, Any]]
     top: float
     fields: List[Dict[str, Any]] = Field(default_factory=list)
+    lines: str = "unit"                                     # what a line means: layout_template.LINES
 
 
 class TryRequest(TemplateRequest):
@@ -44,6 +52,28 @@ class TryRequest(TemplateRequest):
 
 class AssistRequest(TemplateRequest):
     instruction: str = Field(min_length=3, max_length=500)
+
+
+class TeachRequest(BaseModel):
+    kind: str
+    text: str = Field(max_length=300)
+    value: str = Field(default="", max_length=60)
+
+
+class SuggestRequest(Request_):
+    key: str
+
+
+class JobRequest(BaseModel):
+    key: str
+
+
+@contextmanager
+def _ready(req: Request_):
+    """The open PDF, with the knowledge that applies to it."""
+    data, pdf = _open(req.pdf_b64)
+    with pdf, kn.using(req.knowledge, lt._pdf_text(pdf)) as rules:
+        yield data, pdf, rules
 
 
 def _open(pdf_b64: str):
@@ -79,12 +109,14 @@ def _sheet(data: bytes, pdf, number: int) -> Dict[str, Any]:
 # progress on the event loop is not blocked by them.
 @router.post("/inspect")
 def inspect(req: InspectRequest) -> Dict[str, Any]:
-    data, pdf = _open(req.pdf_b64)
-    with pdf:
+    with _ready(req) as (data, pdf, rules):
         page = pdf.pages[0]
         digital = len((page.extract_text() or "").strip()) > 50
         layout = lt.suggest_layout(page) if digital else lt._default_layout()
         layout["fields"] = tf.suggest_fields(pdf, layout, req.known) if digital else []
+        if digital and layout["detected"]:
+            read = {**layout, "headings": {}, "fields": tf.capture_fields(pdf, layout)}
+            layout["lines"] = tf.best_meaning(tf.line_meanings(pdf, read)) or layout.get("lines") or "unit"
         pages = min(len(pdf.pages), lt.MAX_PAGES)
         sheets = [_sheet(data, pdf, 1)] + ([_sheet(data, pdf, pages)] if pages > 1 else [])
         vats = lt.supplier_vats(lt._pdf_text(pdf))
@@ -100,30 +132,68 @@ def inspect(req: InspectRequest) -> Dict[str, Any]:
             "supplier_vat": party.get("supplier_vat"), "customer_vat": party.get("customer_vat")}
 
 
-class FoundRequest(BaseModel):
-    pdf_b64: str
-
-
 @router.post("/found")
-def found(req: FoundRequest) -> Dict[str, Any]:
+def found(req: Request_) -> Dict[str, Any]:
+    with _ready(req) as (data, _, _rules):
+        return tf.read_found(data)
+
+
+@router.post("/teach")
+def teach(req: TeachRequest) -> Dict[str, Any]:
+    """An example from a person → an entry of the knowledge. Saves nothing."""
+    try:
+        return kn.teach(req.kind, req.text, req.value)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
+
+
+@router.post("/meanings")
+def meanings(req: TemplateRequest) -> Dict[str, Any]:
+    """What a line can mean here: each possibility, and whether the invoice agrees with it."""
+    with _ready(req) as (_, pdf, _rules):
+        template = {"segments": req.segments, "top": req.top, "fields": req.fields, "headings": {}}
+        try:
+            template["fields"] = tf.capture_fields(pdf, template)
+            found = tf.line_meanings(pdf, template)
+        except (KeyError, TypeError) as exc:
+            raise HTTPException(422, f"Invalid template: {exc}")
+    return {"meanings": found, "best": tf.best_meaning(found)}
+
+
+@router.post("/suggest")
+def suggest(req: SuggestRequest) -> Dict[str, Any]:
     data, pdf = _open(req.pdf_b64)
     pdf.close()
-    return tf.read_found(data)
+    try:
+        return layout_suggest.start(req.key, data, req.knowledge)
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc))
+
+
+@router.post("/suggest/state")
+def suggest_state(req: JobRequest) -> Dict[str, Any]:
+    return layout_suggest.state(req.key)
+
+
+@router.post("/suggest/stop")
+def suggest_stop(req: JobRequest) -> Dict[str, Any]:
+    return layout_suggest.stop(req.key)
 
 
 @router.post("/read")
 def read(req: TemplateRequest) -> Dict[str, Any]:
     t0 = time.perf_counter()
-    _, pdf = _open(req.pdf_b64)
-    with pdf:
-        template: Dict[str, Any] = {"segments": req.segments, "top": req.top, "fields": req.fields}
+    with _ready(req) as (_, pdf, rules):
+        template: Dict[str, Any] = {"segments": req.segments, "top": req.top, "fields": req.fields, "lines": req.lines}
         try:
             template["headings"] = lt.capture_headings(pdf.pages[0], req.segments, req.top)
             template["fields"] = tf.capture_fields(pdf, template)
             result = tf.read_document(pdf, template)
+            learn = tf.learnable(template)
         except (KeyError, TypeError) as exc:
             raise HTTPException(422, f"Invalid template: {exc}")
-    return {**result, "headings": template["headings"], "captured": template["fields"],
+        used = sorted(x for x in rules.used if x is not None)
+    return {**result, "learn": learn, "knowledge": used, "headings": template["headings"], "captured": template["fields"],
             "seconds": round(time.perf_counter() - t0, 3)}
 
 
@@ -131,12 +201,11 @@ def read(req: TemplateRequest) -> Dict[str, Any]:
 def try_out(req: TryRequest) -> Dict[str, Any]:
     """Read another invoice with labels and headings that were captured before."""
     t0 = time.perf_counter()
-    _, pdf = _open(req.pdf_b64)
-    with pdf:
+    with _ready(req) as (_, pdf, _rules):
         vats = lt.supplier_vats(lt._pdf_text(pdf))
         try:
             result = tf.read_document(pdf, {"segments": req.segments, "top": req.top,
-                                            "fields": req.fields, "headings": req.headings})
+                                            "fields": req.fields, "headings": req.headings, "lines": req.lines})
         except (KeyError, TypeError) as exc:
             raise HTTPException(422, f"Invalid template: {exc}")
     return {**result, "vats": vats, "seconds": round(time.perf_counter() - t0, 3)}
@@ -146,10 +215,9 @@ def try_out(req: TryRequest) -> Dict[str, Any]:
 def assist(req: AssistRequest) -> Dict[str, Any]:
     from semantic_extractor import get_extractor
     t0 = time.perf_counter()
-    _, pdf = _open(req.pdf_b64)
-    with pdf:
+    with _ready(req) as (_, pdf, _rules):
         try:
-            result = tf.assist(pdf, {"segments": req.segments, "top": req.top, "fields": req.fields},
+            result = tf.assist(pdf, {"segments": req.segments, "top": req.top, "fields": req.fields, "lines": req.lines},
                                req.instruction, get_extractor().ask)
         except RuntimeError as exc:
             raise HTTPException(503, str(exc))

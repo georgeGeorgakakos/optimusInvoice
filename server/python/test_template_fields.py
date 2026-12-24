@@ -303,3 +303,81 @@ def test_a_stopped_invoice_still_shows_what_is_printed():
     inv = got["invoice"]
     assert got["digital"] and inv["invoiceNumber"] == "Α 62" and inv["supplierVat"] == SUPPLIER and inv["lineItems"]
     assert inv["_unsure"] == []
+
+
+# ── Foreign invoices ──────────────────────────────────────────────────────────
+@pytest.mark.parametrize("text, days", [
+    ("November 30, 2026", ["2026-11-30"]), ("30 Nov 2026", ["2026-11-30"]), ("30 Νοεμβρίου 2026", ["2026-11-30"]),
+    ("Μαΐου 3, 2026", ["2026-05-03"]), ("1st March 2026", ["2026-03-01"]), ("30/11/2026", ["2026-11-30"]),
+    ("Street 30, 2026", []), ("February 31, 2026", []), ("€90.00 due December 1, 2026", ["2026-12-01"]),
+])
+def test_dates_with_the_month_in_words(text, days):
+    assert tf.find_dates(text) == days
+
+
+def test_vat_numbers_with_letters():
+    text = f"EU VAT IE4276970QH, NL123456789B01, ATU12345678, GR VAT EL{CLIENT}, order IE4276970QHX"
+    assert lt.find_vats(text) == ["IE4276970QH", "NL123456789B01", "ATU12345678", CLIENT]
+
+
+def test_footnotes_and_empty_characters():
+    assert lt.rate_of("0%1") == 0 and lt.rate_of("24%") == 24 and lt.rate_of("13,5 %") == 13.5 and lt.rate_of("24") == 24
+    assert lt.clean("UP6BUX9I\x000015") == "UP6BUX9I-0015" and lt.clean("VAT\x00") == "VAT" and lt.clean("con\x00rm") == "conrm"
+
+
+def stripe(vat=None, number="AB12-0015", day="November 30, 2026"):
+    """The form of Stripe: month in words, no VAT total with reverse charge, a footnote on the rate."""
+    buf = io.BytesIO()
+    c = canvas.Canvas(buf, (612, 792))
+
+    def put(x, t, s, size=9, right=False):
+        c.setFont("Greek", size)
+        (c.drawRightString if right else c.drawString)(x, 792 - t, s)
+    for t, a, b in ((70, "Invoice number", number), (84, "Date of issue", day), (98, "Date due", day), (112, "VAT Registration", "EU VAT: IE4276970QH")):
+        put(30, t, a), put(110, t, b)
+    put(30, 140, "Sample, PBC"), put(250, 140, "Bill to")
+    for i, (a, b) in enumerate((("548 Sample Street", "Maria"), ("PMB 90375", "ODOS 30"), ("San Francisco 94104", "16561 ATHENS"), ("United States", f"GR VAT EL{CLIENT}"))):
+        put(30, 156 + 14 * i, a), put(250, 156 + 14 * i, b)
+    put(30, 262, f"€90.00 due {day}", 14)
+    for x, s in ((30, "Description"), (407, "Qty"), (472, "Unit price"), (522, "Tax"), (582, "Amount")):
+        put(x, 330, s, 7.5, x > 30)
+    total = 90 if vat is None else 90 + vat
+    put(30, 356, "Sample Max"), put(407, 356, "1", right=True), put(472, 356, "€90.00", right=True)
+    put(514, 356, "0%" if vat is None else "24%", right=True), put(582, 356, "€90.00", right=True)
+    if vat is None:
+        put(514.5, 352, "[1]", 5)
+    put(30, 370, "Nov 30-Dec 31, 2026")
+    rows = [("Subtotal", 90)] + ([("VAT", vat)] if vat is not None else []) + [("Total", total), ("Amount due", total)]
+    for i, (a, b) in enumerate(rows):
+        put(306, 400 + 15 * i, a), put(582, 400 + 15 * i, f"€{b:.2f}", right=True)
+    put(30, 500, "[1] Tax to be paid on reverse charge basis", 7)
+    c.save()
+    return buf.getvalue()
+
+
+@pytest.mark.parametrize("vat, rate", [(None, 0), (21.6, 24)], ids=["reverse charge", "with VAT"])
+def test_stripe_invoice(vat, rate):
+    data = stripe(vat)
+    with pdfplumber.open(io.BytesIO(data)) as pdf:
+        t = lt.suggest_layout(pdf.pages[0])
+        t["headings"] = lt.capture_headings(pdf.pages[0], t["segments"], t["top"])
+        t["fields"] = tf.capture_fields(pdf, {**t, "fields": tf.suggest_fields(pdf, t)})
+        got = tf.read_document(pdf, t)
+    assert got["complete"], (got["reasons"], got["missing"])
+    v = {k: f["value"] for k, f in got["fields"].items()}
+    assert (v["invoice_date"], v["supplier_vat"], v["customer_vat"], v["supplier_name"], v["customer_name"]) == (
+        "2026-11-30", "IE4276970QH", CLIENT, "Sample, PBC", "Maria")
+    assert (v["net_total"], v["vat_total"], v["grand_total"]) == (90.0, vat or 0.0, 90 + (vat or 0))
+    assert got["items"][0]["vatRate"] == rate and got["items"][0]["description"] == "Sample Max Nov 30-Dec 31, 2026"
+    # The next invoice of this supplier is read with the taught template.
+    template = {**t, "id": 1, "vat": "IE4276970QH", "name": "Sample, PBC"}
+    again = tf.read_direct(stripe(vat, "AB12-0016", "December 30, 2026"), [template])
+    assert again["invoice"]["invoiceNumber"] == "AB12-0016" and again["invoice"]["invoiceDate"] == "2026-12-30"
+
+
+def test_a_missing_vat_total_is_not_guessed():
+    """Net and total differ, or a line has a rate: then a person has to place it."""
+    with pdfplumber.open(io.BytesIO(stripe(21.6))) as pdf:
+        t = lt.suggest_layout(pdf.pages[0])
+        t["fields"] = [f for f in tf.capture_fields(pdf, {**t, "fields": tf.suggest_fields(pdf, t)}) if f["key"] != "vat_total"]
+        assert any("VAT total" in m for m in tf.read_document(pdf, t)["missing"])

@@ -309,3 +309,25 @@ export const supplierTemplates = mysqlTable("supplierTemplates", {
 
 export type SupplierTemplate = typeof supplierTemplates.$inferSelect;
 export type InsertSupplierTemplate = typeof supplierTemplates.$inferInsert;
+
+/**
+ * What people taught the app about how invoices are printed (reading_knowledge.py):
+ * date and number formats, labels, headings, and texts that identify a supplier.
+ */
+export const readingKnowledge = mysqlTable("readingKnowledge", {
+  id: int("id").autoincrement().primaryKey(),
+  kind: varchar("kind", { length: 16 }).notNull(), // date | money | supplier | word | heading
+  entryKey: varchar("entryKey", { length: 128 }).notNull(), // the same key and value = the same knowledge
+  valueJson: text("valueJson").notNull(),
+  says: text("says"), // one sentence for people
+  suppliers: text("usedForSuppliers"), // JSON [{ vat, name }]: confirmed for these
+  forAll: int("forAll").default(0).notNull(), // 1 = used for every supplier
+  status: mysqlEnum("status", ["active", "off"]).default("active").notNull(),
+  source: varchar("source", { length: 160 }).default("person").notNull(), // person | model | the name of another location
+  usageCount: int("usageCount").default(0).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+  lastUsed: timestamp("lastUsed"),
+});
+
+export type ReadingKnowledge = typeof readingKnowledge.$inferSelect;

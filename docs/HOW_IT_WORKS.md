@@ -185,6 +185,8 @@ Router: `server/layoutTemplateRouter.ts`. Service: `layout_routes.py`.
 | Write a sentence | `layoutTemplates.assist` | `POST /layout/assist` | yes, Qwen2.5-3B. Finding the table works without it |
 | **Confirm this invoice** | `layoutTemplates.confirm` | `POST /layout/read` and `/layout/try` | no |
 
+Teaching a date, number, supplier or line meaning, and the suggestions of a model, have their own calls: see [Reading knowledge](READING_KNOWLEDGE.md#what-calls-what).
+
 Confirming checks everything again on the server and saves the template with `confirmTemplate()`. If something was still open on that invoice and all needed fields are placed, it is queued and read again with the template, also when the template is still learning.
 
 A template is used for *other* invoices of the supplier after 3 confirmations, or at once with **Use it from the next invoice**.
@@ -214,6 +216,8 @@ One choice does four things: it sets the ERP code on the line, remembers it for 
 | **Push to ERP** | `softone.createInvoice` | Needs a product on every line. Posts it, then marks it approved |
 
 `approveAndShare()` (`server/sharedInvoices.ts`) writes the approved invoice with OptimusDB's `crudput` to the replicated store `oi_shared_invoices`. OptimusDB copies it to the other nodes. This happens only when `SITE_ID` is set. If the network is down, the app tries again every 30 seconds. Drafts, the queue and users are never shared.
+
+The same loop offers templates and reading knowledge to the other locations (`server/sharedKnowledge.ts`).
 
 ## 6. Statuses
 
@@ -248,8 +252,10 @@ stateDiagram-v2
 | Remembered codes per supplier | `productMappings` |
 | Learned rules | `transformationRules` |
 | Templates | `supplierTemplates` |
+| What people taught about formats and words | `readingKnowledge` |
 | Suppliers, approvals, notifications, settings | `suppliers`, `approvals`, `notifications`, `configuration` |
 | Approved invoices of all locations | OptimusDB store `oi_shared_invoices` |
+| Knowledge and templates offered to other locations | OptimusDB store `oi_reading_knowledge` |
 | PDF files | Docker volume `uploads` |
 | JSON copies of each reading | Docker volume `extractions` |
 

@@ -113,6 +113,13 @@ function problem(message) {
     app.quit();
 }
 
+/** Author, organisation, licence and research, from installer/installer.config.json. */
+function about() {
+    let text = "";
+    try { text = JSON.parse(fs.readFileSync(path.join(parts, "about.json"), "utf8")).text; } catch { /* started without an installer */ }
+    dialog.showMessageBox(win, { type: "info", title: "About OptimusInvoice", message: `OptimusInvoice ${app.getVersion()}`, detail: text, buttons: ["OK"], icon: path.join(__dirname, "icon.png") });
+}
+
 function menu() {
     const go = to => () => win?.loadURL(origin + to);
     return Menu.buildFromTemplate([
@@ -125,7 +132,9 @@ function menu() {
         { label: "View", submenu: [{ role: "reload" }, { type: "separator" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }, { type: "separator" }, { role: "togglefullscreen" }] },
         { label: "Help", submenu: [
             { label: "Show the log", click: () => shell.showItemInFolder(logFile) },
-            { label: `Version ${app.getVersion()}`, enabled: false },
+            { label: "Licences", click: () => shell.openPath(path.join(parts, "THIRD-PARTY-NOTICES.txt")) },
+            { type: "separator" },
+            { label: "About OptimusInvoice", click: about },
         ] },
     ]);
 }

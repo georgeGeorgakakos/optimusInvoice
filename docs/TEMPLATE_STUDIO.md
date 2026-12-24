@@ -2,6 +2,8 @@
 
 [← All guides](../README.md#guides)
 
+> The app does not understand a date, an amount or a line? See [Reading knowledge](READING_KNOWLEDGE.md).
+
 Teach OptimusInvoice a supplier's invoice once. The next digital invoices from that supplier are read in under a second, without an AI model.
 
 ![Template Studio with a finished template](figures/template_studio.png)
@@ -90,13 +92,13 @@ The last step, where proven template lines replace the model's lines, applies to
 
 ## Fields and columns
 
-**Needed** to skip the model: Invoice number · Invoice date · Net total · VAT total · Total, and the columns Description · Quantity · Unit price · Net amount.
+**Needed** to skip the model: Invoice number · Invoice date · Net total · VAT total · Total, and the columns Description · Quantity · Unit price · Net amount. Quantity and Unit price are not needed when each line has only an amount: say so under **What one line means** ([guide](READING_KNOWLEDGE.md#say-what-one-line-means)).
 
 | Group | Fields |
 |---|---|
 | Document | Series, Invoice number, Invoice date, ΜΑΡΚ, Payment method |
 | Parties | Supplier name, Supplier ΑΦΜ, Customer name, Customer ΑΦΜ |
-| Totals | Net total, VAT total, Total, Withholding tax, Payable |
+| Totals | Net total, VAT total, Total, Withholding tax, Payable, Invoice discount |
 | Columns | Code, Description, Quantity, Unit, Unit price, Discount %, Discount €, Net amount, VAT %, Not used |
 
 * Series and Invoice number are joined: `Α` and `62` become `Α 62`.
@@ -125,7 +127,7 @@ Arithmetic cannot prove **names, product codes, descriptions, the ΜΑΡΚ or wh
 * **Your own invoices.** The ΑΦΜ in *Corporate Details* is treated as the customer, so invoices that you issue cannot be taught.
 * **At most 10 pages** per invoice.
 * **Bank details are never stored** in a template, because a wrong IBAN would be repeated on every invoice.
-* Templates stay at this location. They are not yet shared with other locations.
+* Other locations are offered your templates, and a person there accepts them ([guide](READING_KNOWLEDGE.md#share-it-with-other-locations)).
 
 ## Troubleshooting
 
@@ -219,3 +221,11 @@ The Processing Queue lists every invoice that waits for a person, with what was 
 ## Stop
 
 **Stop** is on each invoice in the queue and on the invoice page. **Stop all** also empties the queue. It works with every engine: the app closes the connection, and the engine ends at its next step. If a Qwen2.5-VL, Gemma, MinerU or PaddleOCR container does not react within 30 seconds (`STOP_GRACE`), it restarts itself, and Docker brings it back. An invoice that was already read keeps its earlier values.
+
+## Invoices from abroad
+
+- **Dates** can have the month in words, in English or Greek: `November 30, 2026`, `30 Νοεμβρίου 2026`.
+- **VAT numbers** of EU countries, the UK and Switzerland are recognised, also with letters: `IE4276970QH`. Choose the supplier's one, not your own ΑΦΜ.
+- **No VAT total** (reverse charge): leave the field empty. It is read as 0 when the net total and the total are the same and no line has VAT.
+- **A supplier that prints no VAT number** is recognised by another text, such as its website. Place **Supplier ΑΦΜ** on it.
+- **Another date or number format**, such as `30. Dezember 2026` or `2'600.00`: select the field, and the app asks what it means. See [Reading knowledge](READING_KNOWLEDGE.md).

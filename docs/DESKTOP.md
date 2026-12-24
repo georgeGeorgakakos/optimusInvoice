@@ -6,9 +6,9 @@ One installer per system. No Docker, Node.js, Python or database server on the P
 
 | System | File | Install |
 |---|---|---|
-| Windows 10/11, 64-bit | `OptimusInvoice-1.0.2-win-x64.exe` | Double-click. No administrator rights needed. |
-| Ubuntu, Debian | `OptimusInvoice-1.0.2-linux-amd64.deb` | `sudo apt install ./OptimusInvoice-1.0.2-linux-amd64.deb` |
-| Other Linux | `OptimusInvoice-1.0.2-linux-x86_64.AppImage` | `chmod +x` the file and start it |
+| Windows 10/11, 64-bit | `OptimusInvoice-1.0.4-win-x64.exe` | Double-click. No administrator rights needed. |
+| Ubuntu, Debian | `OptimusInvoice-1.0.4-linux-amd64.deb` | `sudo apt install ./OptimusInvoice-1.0.4-linux-amd64.deb` |
+| Other Linux | `OptimusInvoice-1.0.4-linux-x86_64.AppImage` | `chmod +x` the file and start it |
 
 The Windows installer is not signed yet, so Windows shows "unknown publisher". A code-signing certificate removes that.
 
@@ -69,17 +69,7 @@ The app listens only on this PC and only answers its own window. Invoices are no
 
 ## Build the packages
 
-Needs Node 22, pnpm and internet.
-
-```powershell
-node desktop/build.mjs            # on Windows: the .exe
-```
-```bash
-node desktop/build.mjs            # on Linux: .AppImage and .deb
-node desktop/build.mjs --win      # on Linux: the Windows .exe
-```
-
-The result is in `dist/desktop/packages`. Python and llama.cpp are downloaded in fixed versions and checked.
+Run **Create installer** in WebStorm, or `node installer/create-installer.mjs`. Everything about it, including the version, licence and author, is in [installer/README.md](../installer/README.md).
 
 **On GitHub:** Actions → *Desktop packages* → *Run workflow*. It builds on real Windows and Linux machines, starts the program, reads an invoice with it and keeps the packages for download.
 
@@ -88,8 +78,6 @@ The result is in `dist/desktop/packages`. Python and llama.cpp are downloaded in
 ```powershell
 node desktop/smoke.mjs "$env:LOCALAPPDATA\Programs\OptimusInvoice\OptimusInvoice.exe"
 ```
-
-**New version:** change `version` in `desktop/package.json` and build again. Users install the new file over the old one.
 
 ## How it is made
 

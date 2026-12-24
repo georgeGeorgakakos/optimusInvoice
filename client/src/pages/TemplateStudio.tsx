@@ -11,6 +11,7 @@ import DashboardLayout from "@/components/DashboardLayout";
 import Studio from "@/components/studio/Studio";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
+import { LINE_NAMES } from "@shared/lineMeaning";
 import { Columns3, Pause, Pencil, Play, Trash2 } from "lucide-react";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
@@ -23,7 +24,8 @@ const STATUS: Record<string, { text: string; style: string }> = {
 };
 
 /** Without these the lines are read by template, and the rest by the model. */
-const NEEDED = ["invoice_number", "invoice_date", "net_total", "vat_total", "grand_total"];
+// No VAT total: with reverse charge none is printed, and it is read as zero.
+const NEEDED = ["invoice_number", "invoice_date", "net_total", "grand_total"];
 
 export default function TemplateStudio() {
     const [, setLocation] = useLocation();
@@ -141,6 +143,8 @@ function TemplateList({ onEdit }: { onEdit: (invoiceId: number) => void }) {
                                     </td>
                                     <td className="px-3 py-3">
                                         {NEEDED.every(k => t.fields.some(f => f.key === k)) ? "Whole invoice" : "Lines only"}
+                                        {t.from && <span className="block text-xs text-muted-foreground">Taught by {t.from}</span>}
+                                        {t.lines !== "unit" && <span className="block text-xs text-muted-foreground">{LINE_NAMES[t.lines]}</span>}
                                         {t.anySupplier && <span className="block text-xs text-muted-foreground">Other suppliers too</span>}
                                     </td>
                                     <td className="px-3 py-3 text-right tabular-nums">{t.confirmations} of {t.required}</td>

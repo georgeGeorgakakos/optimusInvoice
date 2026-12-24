@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import Canvas, { boxAt, type CanvasHandle, type Point } from "./Canvas";
 import Notice from "./Notice";
 import Palette from "./Palette";
+import { LineMeaning, Suggestions, TeachValue, teachKind } from "./Teach";
 import {
     COLUMNS, COLUMN_COLOR, COLUMN_LABELS, FIELDS, MIN_COLUMN, duration, fieldColor, labelColumn, money, putField, round, showValue, toDraft,
     type Cargo, type ColumnLabel, type Draft, type FieldKey,
@@ -40,6 +41,7 @@ export default function Studio({ invoiceId }: { invoiceId: number }) {
     const [note, setNote] = useState("");
     const [anySupplier, setAnySupplier] = useState(false);
     const [selected, setSelected] = useState<string | null>(null);
+    const [correcting, setCorrecting] = useState<string | null>(null);     // a field whose value was read wrongly
     const [sheet, setSheet] = useState(0);
     const [zoom, setZoom] = useState(1);
     const [scanning, setScanning] = useState(false);
@@ -89,8 +91,9 @@ export default function Studio({ invoiceId }: { invoiceId: number }) {
     // The supplier's own name on the page is a good first name for the template.
     const readName = read?.fields.supplier_name?.ok ? String(read.fields.supplier_name.value) : "";
     useEffect(() => {
-        if (readName) setName(n => n || readName);
-    }, [readName]);
+        // An earlier reading can have taken another text for the name ("VAT Registration").
+        if (readName) setName(n => (!n || (n === doc?.issuerName && !doc.saved.length) ? readName : n));
+    }, [readName, doc]);
 
     // ── Drag from the palette ────────────────────────────────────────────────
     const canvas = useRef<CanvasHandle>(null);
@@ -191,6 +194,27 @@ export default function Studio({ invoiceId }: { invoiceId: number }) {
     });
     const ask = () => prompt.trim().length >= 3 && !assist.isPending && assist.mutate({ invoiceId, ...draft, instruction: prompt.trim() });
 
+    // ── Teaching ─────────────────────────────────────────────────────────────
+    const taught = async (supplierVat: string) => {
+        setCorrecting(null);
+        if (selected === "supplier_vat") {
+            await inspect.refetch();            // the supplier is recognised from now on
+            setVat(supplierVat);
+        }
+        utils.layoutTemplates.preview.invalidate();
+        utils.layoutTemplates.meanings.invalidate();
+        utils.readingKnowledge.list.invalidate();
+    };
+    const accept = trpc.readingKnowledge.accept.useMutation({
+        onSuccess: async () => {
+            loaded.current = false;             // show the template that was accepted
+            await inspect.refetch();
+            utils.layoutTemplates.list.invalidate();
+            toast.success("The template is used here too");
+        },
+        onError: e => toast.error(e.message),
+    });
+
     // ── Try-out and saving ───────────────────────────────────────────────────
     const [ticked, setTicked] = useState<Set<number>>(new Set());
     const [triedOn, setTriedOn] = useState<Draft | null>(null);
@@ -210,7 +234,9 @@ export default function Studio({ invoiceId }: { invoiceId: number }) {
             toast.success(
                 t.status === "active" ? `Template active for ${t.supplierName}` : `Saved. ${t.required - t.confirmations} more invoices to go`
             );
+            if (t.learned.length) toast.info("Also learned", { description: t.learned.join(". ") });
             utils.layoutTemplates.list.invalidate();
+            utils.readingKnowledge.list.invalidate();
             inspect.refetch();
         },
         onError: e => toast.error(e.message),
@@ -259,8 +285,15 @@ export default function Studio({ invoiceId }: { invoiceId: number }) {
             {doc.vats.length === 0 && (
                 <Notice
                     title="No supplier ΑΦΜ found on this invoice"
-                    text="A template is linked to the ΑΦΜ printed on the invoice. Without it the next invoice cannot be recognised."
+                    text="Drag “Supplier ΑΦΜ” onto a text that this supplier prints on every invoice, such as its VAT number, website or full name. The app then asks to remember it."
                 />
+            )}
+
+            {doc.offer && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-sky-50 p-4 text-sm text-sky-950" data-testid="offer">
+                    <p><strong>{doc.offer.siteName}</strong> already taught this supplier ({doc.offer.name}, {doc.offer.confirmations} {doc.offer.confirmations === 1 ? "invoice" : "invoices"} confirmed).</p>
+                    <Button size="sm" disabled={accept.isPending} onClick={() => accept.mutate({ ids: [doc.offer!.id] })}>Use their template</Button>
+                </div>
             )}
 
             <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4 lg:grid-cols-[220px_minmax(0,1fr)] 2xl:grid-cols-[230px_minmax(0,1fr)_340px]">
@@ -409,6 +442,15 @@ export default function Studio({ invoiceId }: { invoiceId: number }) {
                                     <p className="text-xs text-muted-foreground">
                                         {fieldRead?.label ? `Follows the printed text “${fieldRead.label}”` : "No printed label nearby, so it stays in this place"}
                                     </p>
+                                    {fieldRead && teachKind(field.key) && fieldRead.text && (
+                                        !fieldRead.ok || correcting === field.key ? (
+                                            <TeachValue key={field.key} field={field.key} text={fieldRead.text} vat={vat} name={name.trim()} onTaught={taught} />
+                                        ) : teachKind(field.key) !== "vat" ? (
+                                            <button type="button" className="block text-xs text-slate-600 underline underline-offset-2 hover:text-foreground" onClick={() => setCorrecting(field.key)}>
+                                                This value is wrong
+                                            </button>
+                                        ) : null
+                                    )}
                                     <Button variant="outline" size="sm" onClick={() => {
                                         set(d => ({ ...d, fields: d.fields.filter(f => f.key !== field.key) }));
                                         setSelected(null);
@@ -455,6 +497,21 @@ export default function Studio({ invoiceId }: { invoiceId: number }) {
                             )}
                         </div>
                     )}
+
+                    {settled && <LineMeaning invoiceId={invoiceId} draft={settled} onChoose={lines => set(d => ({ ...d, lines }))} />}
+
+                    <Suggestions
+                        invoiceId={invoiceId}
+                        readable={new Set(Object.entries(read?.fields ?? {}).filter(([, f]) => f.ok).map(([k]) => k))}
+                        onPlace={(s, keys, table) => {
+                            set(d => ({
+                                ...d,
+                                ...(table ? { segments: toDraft({ segments: s.segments, top: s.top }).segments, top: s.top, lines: s.lines } : {}),
+                                fields: s.fields.filter(f => keys.has(f.key)).reduce((all, f) => putField(all, toDraft({ segments: [], top: 0, fields: [f.box] }).fields[0]), d.fields),
+                            }));
+                            toast.success("Placed. Check what the panel at the top says");
+                        }}
+                    />
 
                     <div className="space-y-3 rounded-xl border bg-card p-4">
                         <div className="flex items-center justify-between gap-2">
@@ -520,7 +577,7 @@ export default function Studio({ invoiceId }: { invoiceId: number }) {
                                 }}
                                 className="h-10 rounded-lg border border-input bg-card px-3 text-sm text-foreground"
                             >
-                                {doc.vats.length === 0 && <option value="">None found</option>}
+                                {!doc.vats.includes(vat) && <option value={vat}>{vat || "None found"}</option>}
                                 {doc.vats.map(v => <option key={v} value={v}>{v}</option>)}
                             </select>
                         </label>

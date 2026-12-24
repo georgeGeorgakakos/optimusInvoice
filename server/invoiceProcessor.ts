@@ -229,6 +229,8 @@ export async function processInvoiceById(
 
         // Supplier template usage statistics (never blocks the invoice)
         const usedTemplate = (extractionResult as any)?._layout_template;
+        const { recordKnowledgeUse } = await import("./knowledgeDb");
+        await recordKnowledgeUse(usedTemplate?.knowledge);
         if (usedTemplate?.id) {
             const { recordTemplateUse } = await import("./layoutTemplateDb");
             await recordTemplateUse(Number(usedTemplate.id), usedTemplate.used === true);

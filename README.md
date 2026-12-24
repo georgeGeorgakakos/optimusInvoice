@@ -35,7 +35,9 @@ PDF in → OCR / vision models → validated invoice JSON → product matching w
 |---|---|
 | **Start here:** see how it works and what each button calls | **[How it works](docs/HOW_IT_WORKS.md)** |
 | Teach the app a supplier's invoice, or fix one that waits for me | [Template Studio](docs/TEMPLATE_STUDIO.md) |
+| Teach it a foreign date, a number format or what a line means, and share that with other locations | [Reading knowledge](docs/READING_KNOWLEDGE.md) |
 | Install it on Windows or Linux without Docker | [Desktop app](docs/DESKTOP.md) |
+| Create the installation file for Windows or Linux | [Installer](installer/README.md) |
 | Run it with Docker | [Deployment](#15-deployment) |
 | Understand the savings on the Dashboard, or calculate the ROI | [Savings and ROI](docs/SAVINGS_AND_ROI.md) |
 | Find out why something does not work | [Operations & health](#17-operations--health) |
@@ -109,7 +111,7 @@ OptimusInvoice removes manual data entry for supplier invoices going into an ERP
 |---|---|---|---|
 | **L1 · Catalogue push** | Pushed each finished invoice to a catalogue address | – | ❌ **Removed** (24 Dec 2026). OptimusDB has no such address. L3 replaces it |
 | **L2 · OptimusDB as the main database** | `DB_BACKEND=mysql\|optimusdb`. Every Drizzle query is translated to the node's RDBMS SQL and run through `sqldml` on one node | `server/optimusdb/` adapter, `scripts/migrate-mysql-to-optimusdb.ts`, `docs/DATABASE_BACKENDS.md` | ✅ **In `main` and the default since 2026-12-07** (`DB_BACKEND=optimusdb`). Runs against the real `ghcr.io/georgegeorgakakos/optimusdb` node; 35/35 adapter tests on MariaDB and a mock node |
-| **L3 · Decentralized multi-site** | One node per site; working data stays local, approved invoices replicate as documents. Later: shared templates and rules, and one coordinator that posts to the ERP | `server/sharedInvoices.ts`, `server/locationsRouter.ts`, **Locations** page, [§2.6](#26-sharing-approved-invoices-between-locations). Full design in [§3](#3-decentralized-retail-scenario) | 🧪 **First step in the code** (24 Dec 2026): sharing approved invoices. Tested with two apps on mock nodes; run `Test-TwoLocations.ps1` to check two real nodes |
+| **L3 · Decentralized multi-site** | One node per site; working data stays local, approved invoices replicate as documents. Templates and [reading knowledge](docs/READING_KNOWLEDGE.md) are offered to the others. Later: shared product rules, and one coordinator that posts to the ERP | `server/sharedInvoices.ts`, `server/locationsRouter.ts`, **Locations** page, [§2.6](#26-sharing-approved-invoices-between-locations). Full design in [§3](#3-decentralized-retail-scenario) | 🧪 **First step in the code** (24 Dec 2026): sharing approved invoices. Tested with two apps on mock nodes; run `Test-TwoLocations.ps1` to check two real nodes |
 
 > **`main` runs on OptimusDB (L2).** MySQL is kept only as a migration source. L3 builds on L2.
 
@@ -377,6 +379,7 @@ timeline
 | **Full extraction** | The instructions were read during the first invoice | They are read after startup and kept in llama.cpp's cache, in steps that give way to an invoice. The log times reading and writing separately |
 | **Surya** | Loaded at every startup, next to the text model | Loads only when a scan needs it (`SURYA_PRELOAD=1` for the old behaviour) |
 | **Template Studio** | – | Drag and drop, automatic placement, changes by prompt, try-out on earlier invoices. See the [guide](docs/TEMPLATE_STUDIO.md) |
+| **Reading knowledge** | – | Teach dates, numbers, suppliers and line meanings. Suggestions of a model. Shared between locations. See the [guide](docs/READING_KNOWLEDGE.md) |
 | **Centred descriptions, discounts in €, empty columns** | Table not recognised | Read correctly, including the timologio form |
 | **Locations** | The catalogue push called addresses that OptimusDB doesn't have | Removed. Approved invoices are shared through `crudput` (§2.6) |
 | **Payable and withholding** | Dropped between the extraction service and the app | Stored with the invoice |
@@ -415,6 +418,7 @@ flowchart LR
     O --> O2["CommandHowTo.txt"]
     O --> O3["DATABASE_BACKENDS"]
     O --> O4["DESKTOP"]
+    O --> O5["Installer"]
     F --> F1["BACKEND_FEATURE_SPECS"]
     F --> F2["vLMBenchmark README"]
     style R fill:#E8472A,color:#fff,stroke:#E8472A
@@ -425,6 +429,8 @@ flowchart LR
 | [`docs/demo/decentralized-retail.html`](docs/demo/decentralized-retail.html) | Interactive simulation of the L3 retail design (§3) | 🟢 New |
 | [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md) | **Start here.** How an invoice moves through the system, and which code each button calls | 🟢 New |
 | [`docs/TEMPLATE_STUDIO.md`](docs/TEMPLATE_STUDIO.md) | Template Studio: how to teach a supplier, what is checked, limits, API | 🟢 New |
+| [`docs/READING_KNOWLEDGE.md`](docs/READING_KNOWLEDGE.md) | What people teach the app: formats, suppliers, line meanings, model suggestions, sharing, API | 🟢 New |
+| [`installer/README.md`](installer/README.md) | One script that makes the Windows or Linux installation file, with licence, author and research | 🟢 New |
 | [`docs/SAVINGS_AND_ROI.md`](docs/SAVINGS_AND_ROI.md) | How the Dashboard estimates time and cost saved, what it leaves out, and how to calculate a real ROI | 🟢 New |
 | [`docs/DESKTOP.md`](docs/DESKTOP.md) | The desktop app for Windows and Linux: installing, Add-ons, building the installers | 🟢 New |
 | [`architecture.md`](architecture.md) | Engine → container routing, proxy URLs per deploy path, why Qwen / Gemma are separate, CPU timings | 🟡 Covers surya, got_ocr2, semantic, qwen_vl_local, gemma. Missing qwen3vl, qwen35, mineru, paddle |
@@ -768,7 +774,7 @@ All endpoints are tRPC procedures under `/api/trpc`. Types flow end-to-end, so T
 
 ### Data model
 
-Tables (Drizzle, `drizzle/schema.ts`; created in OptimusDB as `oi_<table>`): `users`, `invoices` (now also the queue: `status`, `engine`, `progress`, `retryCount`, `queuedAt`…, and `approvedAt`, `approvedBy`, `sharedAt`, `shareError`), `invoiceLineItems`, `suppliers`, `products`, `productMappings`, `transformationRules`, `configuration` (`settingsJson`), `notifications`, `approvals`, `supplierTemplates`. The full column reference is in [Technical doc §8](docs/OptimusInvoice_TechnicalDoc.md#6-database-schema). On OptimusDB the app creates and extends the tables itself on startup (`server/optimusdb/schemaBootstrap.ts`); `Dockerfile.app` runs `pnpm db:push` only for the legacy MySQL backend.
+Tables (Drizzle, `drizzle/schema.ts`; created in OptimusDB as `oi_<table>`): `users`, `invoices` (now also the queue: `status`, `engine`, `progress`, `retryCount`, `queuedAt`…, and `approvedAt`, `approvedBy`, `sharedAt`, `shareError`), `invoiceLineItems`, `suppliers`, `products`, `productMappings`, `transformationRules`, `configuration` (`settingsJson`), `notifications`, `approvals`, `supplierTemplates`, `readingKnowledge`. The full column reference is in [Technical doc §8](docs/OptimusInvoice_TechnicalDoc.md#6-database-schema). On OptimusDB the app creates and extends the tables itself on startup (`server/optimusdb/schemaBootstrap.ts`); `Dockerfile.app` runs `pnpm db:push` only for the legacy MySQL backend.
 
 ---
 
@@ -893,7 +899,7 @@ Build locally, then `docker save` the images (`optimus-app`, `vlm-service`, `gem
 
 ### Desktop app
 
-`node desktop/build.mjs` makes the Windows installer or the Linux packages. See [docs/DESKTOP.md](docs/DESKTOP.md). The old `electron:*` scripts do not work: the start file fails, and Python, the database and the models were never included.
+Run **Create installer** in WebStorm, or `node installer/create-installer.mjs`, to make the Windows installer or the Linux packages. See [installer/README.md](installer/README.md). The old `electron:*` scripts do not work: the start file fails, and Python, the database and the models were never included.
 
 ---
 
@@ -1067,6 +1073,7 @@ When something changes, update the matching section:
 | env vars | §16, `.env.example`, the `.env` template in `deployDockerFull.ps1` |
 | the OptimusDB service | §6.1, §6.2, §17 |
 | Template Studio | [TEMPLATE_STUDIO.md](docs/TEMPLATE_STUDIO.md) |
+| teaching, line meanings, suggestions or shared knowledge | [READING_KNOWLEDGE.md](docs/READING_KNOWLEDGE.md) |
 | a doc in `docs/` | the **Guides** menu at the top, and the §5 status column |
 
 The figures in `docs/figures/readme_*.svg` are hand-written SVG (no build step) and open in any editor. Mermaid blocks render natively on GitHub.

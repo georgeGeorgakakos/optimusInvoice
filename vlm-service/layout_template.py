@@ -42,12 +42,24 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 import geometric_columns as gc
+import reading_knowledge as kn
 
 log = logging.getLogger("layout_template")
 
 LABELS = ("ignore", "code", "description", "quantity", "unit", "unit_price",
           "discount", "discount_amount", "net_amount", "vat_percent")
 REQUIRED = ("description", "quantity", "unit_price", "net_amount")
+
+# What one line means: which numbers are printed, and whether they include VAT.
+#   unit          quantity × price = net amount                      (most invoices)
+#   amount        only a net amount                                  (bills, services)
+#   gross         quantity × price = amount that includes VAT        (retail)
+#   gross_amount  only an amount that includes VAT
+# With "gross" the price and amount columns hold the printed values, and the items
+# that are returned have the net ones, which the app and the ERP need.
+LINES = ("unit", "amount", "gross", "gross_amount")
+AMOUNT_ONLY = ("amount", "gross_amount")
+GROSS = ("gross", "gross_amount")
 MAX_PAGES = 10
 
 EU_PREFIXES = {"AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR",
@@ -62,7 +74,7 @@ def _numbers(text: str) -> List[float]:
     "12,000" is twelve on many Greek invoices (three decimals) and twelve
     thousand on others. Both readings are returned; the arithmetic decides.
     """
-    base = gc.parse_number(text)
+    base = kn.number(text)
     if base is None:
         return []
     out = [base]
@@ -87,11 +99,30 @@ def _reconcile(q: List[float], p: List[float], n: List[float],
     return best, best_err <= max(0.02, abs(best[2]) * 0.001)
 
 
+def rate_of(text: str) -> Optional[float]:
+    """The VAT rate in a cell. "0%[1]" is 0% with a footnote, not 1."""
+    m = re.search(r"(\d{1,3}(?:[.,]\d+)?)\s*%", text or "")
+    found = _numbers(m.group(1) if m else text or "")
+    return found[0] if found and 0 <= found[0] <= 100 else None
+
+
+def clean(text: str) -> str:
+    """
+    Some programs (Stripe's invoices, for one) save "-", ":" and "[" as an empty
+    character. Between letters and digits it was a dash: "UP6BUX9I-0015". In a word
+    without digits it can be a joined "fi", so there it is only removed.
+    """
+    if "\x00" not in text:
+        return text
+    return " ".join(re.sub(r"(?<=[^\W_])\x00(?=[^\W_])", "-" if re.search(r"\d", part) else "", part).replace("\x00", "")
+                    for part in text.split(" "))
+
+
 # ── Words and rows ────────────────────────────────────────────────────────────
 def _rows(page) -> List[List[dict]]:
     words = page.extract_words(x_tolerance=2, y_tolerance=3, keep_blank_chars=False)
     for w in words:
-        w["text"] = w["text"].replace("\x00", "")
+        w["text"] = clean(w["text"])
     rows = gc._cluster_rows([w for w in words if w["text"].strip()], 4.0)
     rows = [sorted(r, key=lambda w: w["x0"]) for r in rows]
     return sorted(rows, key=_mid)
@@ -129,7 +160,7 @@ def _cells(row: List[dict], segments: List[dict], width: float) -> Tuple[Dict[st
 
 def _is_stop(row: List[dict]) -> bool:
     text = gc._norm(" ".join(w["text"] for w in row))
-    return any(s in text for s in gc.STOP_TOKENS)
+    return any(s in text for s in gc.STOP_TOKENS) or re.match(r"(subtotal|sub total|amount due|total (excluding|due))\b", text) is not None
 
 
 # ── Template checks ───────────────────────────────────────────────────────────
@@ -139,8 +170,9 @@ def layout_problems(template: Dict[str, Any]) -> List[str]:
     problems = []
     names = {"description": "Description", "quantity": "Quantity",
              "unit_price": "Unit price", "net_amount": "Net amount"}
+    amount_only = template.get("lines") in AMOUNT_ONLY
     for label in REQUIRED:
-        if label not in used:
+        if label not in used and not (amount_only and label in ("quantity", "unit_price")):
             problems.append(f"Mark the {names[label]} column")
     for label in sorted({l for l in used if used.count(l) > 1}):
         problems.append(f"Two columns are marked as {str(label).replace('_', ' ')}")
@@ -214,6 +246,7 @@ def _read_page(page, template: Dict[str, Any], first_page: bool):
     """→ (items, numbers printed outside the item rows, bottom of the last item,
     description rows that belong to no line)"""
     segments = template["segments"]
+    amount_only = template.get("lines") in AMOUNT_ONLY
     rows = _rows(page)
     start = _first_line(rows, template, page, first_page)
     items: List[dict] = []
@@ -236,7 +269,16 @@ def _read_page(page, template: Dict[str, Any], first_page: bool):
         disc = (_numbers(cells.get("discount", "")) or [0.0])[0]
         off = (_numbers(cells.get("discount_amount", "")) or [0.0])[0]
         best, ok = _reconcile(q, p, n, disc, off) if present == 3 else (None, False)
-        if _is_stop(row) and not ok:
+        if amount_only:
+            # Any row with a text and an amount is a line, so the totals need a clear end.
+            if _is_total(row, template):
+                for rest in rows[k:]:
+                    leave(rest)
+                break
+            text = bool(re.search(r"[^\W\d_]{2,}", cells.get("description", "")))
+            best, ok = ((1.0, n[0], n[0]), True) if n and text else (None, False)
+            present = 3 if ok else 0
+        if not ok and not amount_only and (_is_stop(row) or _is_total(row, template)):
             for rest in rows[k:]:
                 leave(rest)
             break
@@ -265,7 +307,7 @@ def _read_page(page, template: Dict[str, Any], first_page: bool):
         best, disc = b["best"], b["disc"]
         if b["off"] and best and best[0] * best[1]:
             disc = round(100 * b["off"] / (best[0] * best[1]), 4)   # the app stores a percentage
-        vat = (_numbers(cells.get("vat_percent", "")) or [None])[0]
+        vat = rate_of(cells.get("vat_percent", ""))
         parts = [cells.get("description", "")]
         if grouped:
             parts = [o["cells"]["description"] for o in body
@@ -278,16 +320,67 @@ def _read_page(page, template: Dict[str, Any], first_page: bool):
             "unitPrice": best[1] if best else (b["p"] or [None])[0],
             "discount1": disc or None,
             "totalPrice": best[2] if best else (b["n"] or [None])[0],
-            "vatRate": vat if vat is not None and 0 <= vat <= 100 else None,
+            "vatRate": vat,
             "ok": b["ok"],
+            "printed": {"quantity": None if amount_only else best and best[0], "price": None if amount_only else best and best[1],
+                        "amount": best[2] if best else None},
         })
         last = row
     bottom = max((w["bottom"] for b in body if b["line"] or b.get("owner") for w in b["row"]), default=0.0)
     return items, other, bottom, loose
 
 
-def read_with_template(pdf, template: Dict[str, Any]) -> Dict[str, Any]:
-    """Read every page of an open pdfplumber PDF."""
+def _is_total(row: List[dict], template: Dict[str, Any]) -> bool:
+    """A row of the totals: its words are a label that is known or was taught."""
+    import template_fields as tf
+    text = gc._norm(" ".join(w["text"] for w in row if kn.number(w["text"]) is None))
+    keys = ("net_total", "vat_total", "grand_total", "payable", "withholding", "discount_total")
+    taught = {gc._norm((f.get("label") or {}).get("text", "")) for f in template.get("fields") or [] if f.get("key") in keys}
+    return bool(text) and (text in taught or any(text == w or (len(w) > 3 and text.startswith(w + " ")) for k in keys for w in tf.labels(k))
+                           or _is_stop(row))
+
+
+def _to_net(items: List[dict], totals: Dict[str, Optional[float]]) -> Optional[str]:
+    """Lines whose printed amounts include VAT → net amounts. Returns a problem, or None."""
+    net, vat = totals.get("net_total"), totals.get("vat_total")
+    rate = None
+    if net and vat is not None:
+        import template_fields as tf
+        rate = next((r for r in tf.VAT_RATES if abs(net * r / 100 - vat) <= max(0.02, 0.01 * len(items))), None)
+    for it in items:
+        r = it["vatRate"] if it["vatRate"] is not None else rate
+        if r is None:
+            return "The VAT rate of the lines is not known. Mark the VAT % column, or place net and VAT total"
+        it["vatRate"] = r
+        for k in ("unitPrice", "totalPrice"):
+            if it[k] is not None:
+                it[k] = it[k] / (1 + r / 100)
+                if k == "totalPrice":
+                    it["exact"] = it[k]
+                it[k] = round(it[k], 4 if k == "unitPrice" else 2)
+    return None
+
+
+def _spread(items: List[dict], want: Optional[float]) -> None:
+    """Rounding leaves a cent or two. They go to the lines that were rounded the most in the other direction."""
+    exact = [it.pop("exact", it["totalPrice"] or 0) for it in items]
+    if want is None or not items:
+        return
+    cents = round(100 * (want - sum(it["totalPrice"] or 0 for it in items)))
+    if not cents or abs(cents) > len(items) + 1:
+        return
+    step = 1 if cents > 0 else -1
+    order = sorted(range(len(items)), key=lambda i: -step * (exact[i] - (items[i]["totalPrice"] or 0)))
+    for n in range(abs(cents)):
+        it = items[order[n % len(order)]]
+        it["totalPrice"] = round((it["totalPrice"] or 0) + step * 0.01, 2)
+
+
+def read_with_template(pdf, template: Dict[str, Any], totals: Optional[Dict[str, Optional[float]]] = None) -> Dict[str, Any]:
+    """
+    Read every page of an open pdfplumber PDF. `totals`: the values of the total
+    fields, needed for lines that include VAT and for a discount on the whole invoice.
+    """
     problems = layout_problems(template)
     if problems:
         return {"items": [], "trusted": False, "reasons": problems, "sum": 0.0}
@@ -316,8 +409,34 @@ def read_with_template(pdf, template: Dict[str, Any]) -> Dict[str, Any]:
         reasons.append("Part of a description could not be matched to its line")
     if any(len(it["description"].strip()) < 2 for it in items):
         reasons.append("A line has no description")
-    total = round(sum(it["totalPrice"] or 0.0 for it in items), 2)
-    if not any(abs(v - total) <= 0.02 for v in other):
+    total = round(sum(it["totalPrice"] or 0.0 for it in items), 2)      # as printed on the lines
+    totals = totals or {}
+    kind = template.get("lines") or "unit"
+    net, cut = totals.get("net_total"), totals.get("discount_total")
+    printed = any(abs(v - total) <= 0.02 for v in other)
+    if kind in GROSS:
+        problem = _to_net(items, totals)
+        if problem:
+            reasons.append(problem)
+        cut = cut / (1 + (items[0]["vatRate"] or 0) / 100) if cut and not problem else cut
+    if cut and net and not reasons:
+        # A discount on the whole invoice belongs to every line in the same share.
+        before = sum(it["totalPrice"] or 0 for it in items)
+        if abs(before - abs(cut) - net) <= 0.02 + 0.01 * len(items):
+            keep = net / before if before else 1
+            for it in items:
+                it["discount1"] = round(100 - (100 - (it["discount1"] or 0)) * keep, 4)
+                it["exact"] = it.get("exact", it["totalPrice"] or 0) * keep
+                it["totalPrice"] = round(it["exact"], 2)
+            printed = True
+    if kind in GROSS or cut:
+        _spread(items, net)
+    for it in items:
+        it.pop("exact", None)
+    if kind in GROSS or cut:
+        if printed and not reasons:
+            total = round(sum(it["totalPrice"] or 0.0 for it in items), 2)
+    if not printed and not any(abs(v - total) <= 0.02 for v in other):
         shown = f"{total:,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")
         reasons.append(f"The lines add up to {shown}, which is not printed on the invoice")
     return {"items": items, "trusted": not reasons, "reasons": reasons, "sum": total, "bottom": bottom}
@@ -343,7 +462,7 @@ def _heading_row(rows: List[List[dict]], first: int) -> Optional[int]:
     for i in range(first - 1, -1, -1):
         if _mid(rows[first]) - _mid(rows[i]) > 90:
             break
-        names = {gc._best_label(w["text"]) for w in rows[i]} - {None}
+        names = {kn.heading(w["text"]) for w in rows[i]} - {None}
         if len(names) > score:
             best, score = i, len(names)
     if best is None and first and _mid(rows[first]) - _mid(rows[first - 1]) < 60:
@@ -359,7 +478,7 @@ def _find_table(rows: List[List[dict]]) -> Tuple[List[List[dict]], Optional[int]
     So the table is the block under the row with the most column headings, not the
     first block with numbers.
     """
-    names = [{gc._best_label(w["text"]) for w in r} - {None} for r in rows]
+    names = [{kn.heading(w["text"]) for w in r} - {None} for r in rows]
     heads = [i for i, n in enumerate(names) if len(n) >= 3]
     for head in sorted(heads, key=lambda i: (-len(names[i]), i)):
         grid, first, stop = _table_rows(rows, head + 1)
@@ -368,20 +487,75 @@ def _find_table(rows: List[List[dict]]) -> Tuple[List[List[dict]], Optional[int]
     return _table_rows(rows, 0)
 
 
+def _number_columns(row: List[dict]) -> int:
+    """How many separate places of a row have a number. "Nov 30-Dec 31, 2026" is one."""
+    groups: List[List[dict]] = []
+    for w in row:
+        if groups and w["x0"] - groups[-1][-1]["x1"] <= 0.45 * (w["bottom"] - w["top"]):
+            groups[-1].append(w)
+        else:
+            groups.append([w])
+    return sum(any(kn.number(w["text"]) is not None for w in g) for g in groups)
+
+
 def _table_rows(rows: List[List[dict]], begin: int) -> Tuple[List[List[dict]], Optional[int], int]:
+    """Rows whose numbers stand apart. Where columns touch, any row with enough numbers."""
+    apart = _table_rows_by(rows, begin, _number_columns)
+    return apart if apart[0] else _table_rows_by(
+        rows, begin, lambda row: sum(kn.number(w["text"]) is not None for w in row))
+
+
+def _table_rows_by(rows: List[List[dict]], begin: int, count) -> Tuple[List[List[dict]], Optional[int], int]:
     grid, first, stop = [], None, len(rows)
     for i, row in enumerate(rows[begin:], begin):
-        nums = [w for w in row if gc.parse_number(w["text"]) is not None]
+        nums = count(row)
         text = any(re.search(r"[^\W\d_]{2,}", w["text"]) for w in row)
-        if _is_stop(row):
+        if _is_stop(row) or (grid and _is_total(row, {})):
             if grid:
                 stop = i
                 break
         # A description that wraps can leave a row with only its numbers.
-        elif (len(nums) >= 3 and text) or len(nums) >= 5:
+        elif (nums >= 3 and text) or nums >= 5:
             first = i if first is None else first
             grid.append(row)
     return grid, first, stop
+
+
+def _amount_table(page, rows: List[List[dict]]) -> Dict[str, Any]:
+    """A table with only descriptions and amounts, as on bills: found by its headings."""
+    for i, row in enumerate(rows):
+        heads = [(w, kn.heading(w["text"])) for w in row]
+        texts = [w for w, l in heads if l == "description"]
+        sums = [w for w, l in heads if l in ("net_amount", "unit_price")]
+        if not texts or not sums or texts[0]["x0"] > sums[-1]["x0"] or len(row) > 6:
+            continue
+        amount = sums[-1]
+        # Rows under it that start with words and end with an amount under the heading.
+        lines = []
+        for r in rows[i + 1:i + 40]:
+            if _is_total(r, {}):
+                break
+            last = r[-1]
+            if kn.number(last["text"]) is not None and last["x1"] > amount["x0"] - 25 and re.search(r"[^\W\d_]{2,}", r[0]["text"]):
+                lines.append(r)
+        if not lines or _mid(lines[0]) - _mid(row) > 60:
+            continue
+        right = max([amount["x1"]] + [r[-1]["x1"] for r in lines])
+        left = min([amount["x0"]] + [r[-1]["x0"] for r in lines])
+        start = min([texts[0]["x0"]] + [r[0]["x0"] for r in lines])
+        # Between them there can be a rate or a number that is not needed.
+        middle = max([texts[0]["x1"]] + [w["x1"] for r in lines for w in r[:-1] if kn.number(w["text"]) is None and "%" not in w["text"]])
+        rate = [w for r in lines for w in r[:-1] if "%" in w["text"] and rate_of(w["text"]) is not None and w["x0"] > middle]
+        cuts = [start - 4, (middle + left) / 2, right + 4]
+        labels = ["description", "net_amount"]
+        if len(rate) == len(lines):
+            a, b = min(w["x0"] for w in rate), max(w["x1"] for w in rate)
+            cuts, labels = [start - 4, (middle + a) / 2, (b + left) / 2, right + 4], ["description", "vat_percent", "net_amount"]
+        edge = [round(min(max(c, 0), page.width) / page.width, 4) for c in cuts]
+        top = (max(w["bottom"] for w in row) + min(w["top"] for w in lines[0])) / 2 / page.height
+        return {"segments": [{"label": l, "x0": edge[n], "x1": edge[n + 1]} for n, l in enumerate(labels)],
+                "top": round(top, 4), "detected": True, "lines": "amount"}
+    return _default_layout()
 
 
 def suggest_layout(page) -> Dict[str, Any]:
@@ -389,7 +563,7 @@ def suggest_layout(page) -> Dict[str, Any]:
     rows = _rows(page)
     grid, first, stop = _find_table(rows)
     if not grid:
-        return _default_layout()
+        return _amount_table(page, rows)
 
     head_at = _heading_row(rows, first)
     head = rows[head_at] if head_at is not None else None
@@ -398,7 +572,7 @@ def suggest_layout(page) -> Dict[str, Any]:
     reach = 5 * _line_height(rows)
     beside = [r for r in rows[begin:stop] if all(r is not g for g in grid)
               and min(abs(_mid(r) - _mid(g)) for g in grid) <= reach
-              and not any(gc.parse_number(w["text"]) is not None for w in r)]
+              and not any(kn.number(w["text"]) is not None for w in r)]
 
     spans: List[List[float]] = []
     for x0, x1 in sorted((w["x0"], w["x1"]) for row in grid + beside for w in row):
@@ -429,7 +603,7 @@ def suggest_layout(page) -> Dict[str, Any]:
     cols = sorted([(wide[i], spans[i], " ".join(names[i])) for i in range(len(spans))]
                   + [(x, x, " ".join(n)) for n, x in extra], key=lambda c: c[1][0])
     if len(cols) < 4:
-        return _default_layout()
+        return _amount_table(page, rows)
 
     k = len(cols)
     names = [c[2] for c in cols]
@@ -443,12 +617,12 @@ def suggest_layout(page) -> Dict[str, Any]:
             for i in range(k)]
     # "ΤΙΜΗ / ΜΟΝ." on two lines: the upper words count for the name of the column too.
     over = rows[head_at - 1] if head_at else []
-    if over and _mid(head) - _mid(over) <= 1.8 * _height(head) and all(gc.parse_number(w["text"]) is None for w in over):
+    if over and _mid(head) - _mid(over) <= 1.8 * _height(head) and all(kn.number(w["text"]) is None for w in over):
         for w in reversed(over):
             i = _segment_of(w, segs, page.width)
             if i is not None:
                 names[i] = f"{w['text']} {names[i]}".strip()
-    known = [gc._best_label(n) if n else None for n in names]
+    known = [kn.heading(n) if n else None for n in names]
     known = ["discount_amount" if l == "discount" and "€" in n else l for l, n in zip(known, names)]
 
     texts = [[""] * k for _ in grid]
@@ -458,10 +632,14 @@ def suggest_layout(page) -> Dict[str, Any]:
             if i is not None:
                 texts[r][i] = f"{texts[r][i]} {w['text']}".strip()
     numeric = [i for i in range(k)
-               if sum(gc.parse_number(t[i]) is not None for t in texts) >= 0.8 * len(texts)]
+               if sum(kn.number(t[i]) is not None for t in texts) >= 0.8 * len(texts)]
 
     # "ΤΙΜΗ ΜΟΝ." over amounts is the price of one unit, not the unit.
     known = ["unit_price" if l == "unit" and i in numeric else l for i, l in enumerate(known)]
+
+    # "Tax" over "24%" is the rate. Without the percent sign it would be an amount.
+    known = ["vat_percent" if gc._norm(names[i]) in ("tax", "vat", "φπα") and all("%" in t[i] for t in texts) else l
+             for i, l in enumerate(known)]
 
     # 1. The arithmetic names three columns: quantity × price = net. Where more
     #    than one trio fits (a line number of 1, say), the headings decide.
@@ -527,10 +705,22 @@ def normalise_vat(vat: str) -> str:
     return v[2:] if v[:2] in ("EL", "GR") else v
 
 
+# VAT numbers with letters in them, which the simple pattern below cannot see.
+LETTER_VATS = re.compile(r"(?<![\dA-Za-z])(IE\d{7}[A-Z]{1,2}|IE\d[A-Z]\d{5}[A-Z]|ATU\d{8}|NL\d{9}B\d{2}|CY\d{8}[A-Z]"
+                         r"|ES[A-Z]\d{7}[A-Z0-9]|ES\d{8}[A-Z]|FR[A-Z0-9]{2}\d{9}|GB\d{9}|EU\d{9}|CHE\d{9})(?![\dA-Za-z])")
+
+
 def find_vats(text: str) -> List[str]:
     """Greek ΑΦΜ (checksum verified) and EU VAT numbers, in reading order."""
-    found: List[str] = []
-    for m in re.finditer(r"(?<![\dA-Za-z])([A-Z]{2})?\s?(\d{8,12})(?!\d)", text or ""):
+    text = text or ""
+    at = [(m.start(), m.group(1)) for m in LETTER_VATS.finditer(re.sub(r"(?<=CHE)-(?=\d)", "", text))]
+    at += [(m.start(), v) for m, v in _plain_vats(text)]
+    at += kn.supplier_marks(text)
+    return list(dict.fromkeys(v for _, v in sorted(at)))
+
+
+def _plain_vats(text: str):
+    for m in re.finditer(r"(?<![\dA-Za-z])([A-Z]{2})?\s?(\d{8,12})(?![\dA-Za-z])", text or ""):
         prefix, digits = m.group(1), m.group(2)
         if prefix in EU_PREFIXES:
             vat = prefix + digits
@@ -538,13 +728,11 @@ def find_vats(text: str) -> List[str]:
             vat = digits
         else:
             continue
-        if vat not in found:
-            found.append(vat)
-    return found
+        yield m, vat
 
 
 def _pdf_text(pdf) -> str:
-    return "\n".join((p.extract_text() or "") for p in pdf.pages[:MAX_PAGES]).replace("\x00", "")
+    return "\n".join(clean(line) for p in pdf.pages[:MAX_PAGES] for line in (p.extract_text() or "").split("\n"))
 
 
 def supplier_vats(text: str) -> List[str]:
@@ -577,14 +765,16 @@ def apply_templates(pdf_bytes: bytes, invoice: Dict[str, Any],
             matches = [by_vat[v] for v in supplier_vats(_pdf_text(pdf)) if v in by_vat]
             if not matches:
                 return None
-            tried = [(t, read_with_template(pdf, t)) for t in matches]
+            import template_fields as tf        # the totals say how much VAT is in the lines
+            tried = [(t, tf.read_document(pdf, t)) for t in matches]
     except Exception as exc:
         log.warning("[Template] skipped: %s", exc)
         return None
 
     template, res = next(((t, r) for t, r in tried if r["trusted"]), tried[0])
     info = {"id": template.get("id"), "vat": normalise_vat(template.get("vat", "")),
-            "used": res["trusted"], "lines": len(res["items"]), "reasons": res["reasons"]}
+            "used": res["trusted"], "lines": len(res["items"]), "reasons": res["reasons"],
+            "name": template.get("name"), "meaning": template.get("lines") or "unit"}
     if not res["trusted"]:
         log.info("[Template] %s not used: %s", info["vat"], "; ".join(res["reasons"]))
         return info
@@ -593,7 +783,7 @@ def apply_templates(pdf_bytes: bytes, invoice: Dict[str, Any],
     rates = {li.get("vatRate") for li in old if li.get("vatRate") is not None}
     new = []
     for i, it in enumerate(res["items"]):
-        it = {k: v for k, v in it.items() if k != "ok"}
+        it = {k: v for k, v in it.items() if k not in ("ok", "printed")}
         if it["vatRate"] is None:           # no VAT column: keep what was extracted
             if len(old) == len(res["items"]):
                 it["vatRate"] = old[i].get("vatRate")

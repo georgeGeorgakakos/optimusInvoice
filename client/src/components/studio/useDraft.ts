@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import type { Draft } from "./model";
 
 const LIMIT = 60;
-const EMPTY: Draft = { segments: [], top: 0.35, fields: [] };
+const EMPTY: Draft = { segments: [], top: 0.35, fields: [], lines: "unit" };
 
 /**
  * The template being edited, with undo and redo. During a drag, `set` with

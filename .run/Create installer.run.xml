@@ -1,0 +1,5 @@
+<component name="ProjectRunConfigurationManager">
+  <configuration default="false" name="Create installer" type="NodeJSConfigurationType" path-to-js-file="installer/create-installer.mjs" application-parameters="" working-dir="$PROJECT_DIR$">
+    <method v="2" />
+  </configuration>
+</component>

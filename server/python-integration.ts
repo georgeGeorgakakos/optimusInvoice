@@ -220,6 +220,10 @@ export interface LayoutTemplateResult {
   used: boolean;
   lines: number;
   reasons: string[];
+  /** Name of the template, what a line means, and which knowledge was needed. */
+  name?: string | null;
+  meaning?: string;
+  knowledge?: number[];
 }
 
 interface VlmExtractResult {
@@ -365,6 +369,10 @@ async function getVlmOcrText(
     // Active supplier templates (Template Studio). The service picks the one whose
     // ΑΦΜ is printed on the invoice.
     if (layoutTemplates) form.append("layout_templates", layoutTemplates);
+    // What people taught the app about dates, amounts, labels and suppliers.
+    const { knowledgePayload } = await import("./knowledgeDb");
+    const known = await knowledgePayload();
+    if (known.length) form.append("knowledge", JSON.stringify(known));
 
     // Timeouts by engine
     // qwen_vl_local: 30 min first run (downloads ~2.3 GB), ~2 min after (cached)

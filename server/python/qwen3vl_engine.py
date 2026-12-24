@@ -302,14 +302,14 @@ class Stopped(BaseException):
     """Not an Exception, so that no fallback catches it."""
 
 
-def _post(url: str, payload: Dict[str, Any], timeout: float) -> httpx.Response:
+def _post(url: str, payload: Dict[str, Any], timeout: float, stop: Optional[threading.Event] = None) -> httpx.Response:
     """Like httpx.post(), but ends at once when STOP is set. llama-server stops
     writing as soon as the connection closes."""
     async def go() -> httpx.Response:
         async with httpx.AsyncClient(timeout=timeout) as client:
             job = asyncio.ensure_future(client.post(url, json=payload))
             while not (await asyncio.wait({job}, timeout=0.5))[0]:
-                if STOP.is_set():
+                if (stop or STOP).is_set():
                     job.cancel()
                     await asyncio.wait({job})
                     raise Stopped()

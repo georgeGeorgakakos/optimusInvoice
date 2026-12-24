@@ -19,6 +19,7 @@ import base64
 import ctypes
 import importlib
 import io
+import json
 import logging
 import os
 import re
@@ -43,6 +44,7 @@ from semantic_extractor import get_extractor           # LLM-based (primary when
 from vision_validator import validate_vision_extraction  # internal-consistency checks for qwen/gemma
 from layout_routes import router as layout_router       # Template Studio endpoints (/layout/*)
 from template_fields import ask_header, read_auto, read_direct, supplier_hint   # whole invoices without the long prompt
+import reading_knowledge as kn
 from layout_template import apply_templates             # reads line items with a confirmed supplier template
 # qwen_vl_engine  runs in qwen-vl-service  container (port 8400) — proxied via HTTP
 # gemma_vl_engine runs in gemma-vl-service container (port 8500) — proxied via HTTP
@@ -815,6 +817,7 @@ async def extract_pdf(
         extract_invoice:  str        = Form("0"),
         use_native_text:  str        = Form("0"),  # "1" = try pdfplumber first for digital PDFs
         layout_templates: str        = Form(""),   # JSON list of active supplier templates (Template Studio)
+        knowledge:        str        = Form(""),   # JSON list: what people taught the app (reading_knowledge.py)
 ):
     """
     Primary endpoint called by python-integration.ts.
@@ -832,7 +835,7 @@ async def extract_pdf(
         # Cancelling also closes the connections to the other engine containers, which
         # then stop in the same way.
         work = asyncio.create_task(
-            _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_text, layout_templates))
+            _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_text, layout_templates, knowledge))
         while not (await asyncio.wait({work}, timeout=0.5))[0]:
             if await request.is_disconnected():
                 log.info("extract-pdf: the app no longer waits, stopping")
@@ -921,7 +924,7 @@ def _partly_read(auto: Dict[str, Any], t0: float) -> Dict[str, Any]:
     }
 
 
-async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_text, layout_templates=""):
+async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_text, layout_templates="", knowledge=""):
     import tempfile, os
     t0        = time.perf_counter()
     pdf_bytes = await file.read()
@@ -937,6 +940,11 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
     # used only when the invoice's numbers prove it; otherwise nothing is lost and
     # the chosen engine runs as usual.
     templates: List[Dict[str, Any]] = []
+    known: List[Dict[str, Any]] = []
+    try:
+        known = json.loads(knowledge) if knowledge else []
+    except ValueError as exc:
+        log.warning(f"[Knowledge] unreadable: {exc}")
     if layout_templates:
         try:
             import json as _json
@@ -944,7 +952,9 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
         except ValueError as exc:
             log.warning(f"[Template] unreadable templates: {exc}")
     if templates and extract_invoice.lower() in ("1", "true", "yes"):
-        direct = await _in_thread(read_direct, pdf_bytes, templates)
+        direct, used = await _in_thread(kn.run, known, pdf_bytes, read_direct, pdf_bytes, templates)
+        if direct:
+            direct["info"]["knowledge"] = used
         if direct:
             return {
                 "ocr_text":          direct["text"],
@@ -963,13 +973,15 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
     auto: Optional[Dict[str, Any]] = None
     if engine == "auto" and AUTO_READ and extract_invoice.lower() in ("1", "true", "yes"):
         loop = asyncio.get_event_loop()
-        auto = await _in_thread(read_auto, pdf_bytes)
+        auto, used = await _in_thread(kn.run, known, pdf_bytes, read_auto, pdf_bytes)
+        if auto:
+            auto["info"]["knowledge"] = used
         invoice, note = (auto["invoice"], "No AI model was needed") if auto and auto["complete"] else (None, "")
         if auto and auto.get("ask") and get_extractor().is_loaded():
             def ask(system, prompt, schema):
                 return get_extractor().ask(system, prompt, schema, seconds=AUTO_ASK_SECONDS)
             try:
-                invoice = await _in_thread(ask_header, auto, ask)
+                invoice, _ = await _in_thread(kn.run, known, pdf_bytes, ask_header, auto, ask)
                 note = "The model was asked only for the number, the date and the names"
             except Exception as exc:
                 log.warning(f"[Auto] short question: {exc}")
@@ -1452,7 +1464,7 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
         # model's, but only if the invoice's own arithmetic proves them.
         if templates and isinstance(result.get("invoice"), dict):
             try:
-                result["layout_template"] = await _in_thread(apply_templates, pdf_bytes, result["invoice"], templates)
+                result["layout_template"], _ = await _in_thread(kn.run, known, pdf_bytes, apply_templates, pdf_bytes, result["invoice"], templates)
             except Exception as exc:
                 log.warning(f"[Template] skipped (non-fatal): {exc}")
 

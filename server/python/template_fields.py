@@ -36,6 +36,7 @@ from datetime import date
 from typing import Any, Dict, List, Optional, Tuple
 
 import geometric_columns as gc
+import reading_knowledge as kn
 import layout_template as lt
 
 log = logging.getLogger("template_fields")
@@ -56,6 +57,7 @@ FIELDS: Dict[str, Tuple[str, str]] = {
     "grand_total": ("money", "Total"),
     "withholding": ("money", "Withholding tax"),
     "payable": ("money", "Payable"),
+    "discount_total": ("money", "Invoice discount"),
 }
 NEEDED = ("invoice_number", "invoice_date", "net_total", "vat_total", "grand_total")
 
@@ -69,19 +71,53 @@ LABELS: Dict[str, List[str]] = {
     "mark": ["μαρκ", "m αρ κ", "mark"],
     "payment_method": ["τροπος πληρωμης", "payment method"],
     "net_total": ["συνολο καθαρης αξιας", "καθαρη αξια", "καθαρο ποσο", "καθαρο συνολο",
-                  "αξια προ φπα", "υποσυνολο", "sub total", "subtotal", "net total", "net amount"],
+                  "αξια προ φπα", "υποσυνολο", "sub total", "subtotal", "net total", "net amount", "total excluding tax"],
     "vat_total": ["συνολο φπα", "ποσο φπα", "αξια φπα", "φπα", "vat amount", "vat", "tax"],
     "grand_total": ["συνολικη αξια", "τελικο συνολο", "γενικο συνολο", "συνολ αξια", "συνολο",
                     "grand total", "invoice total", "total"],
     "withholding": ["παρακρατουμενοι", "παρακρατηση φορου", "παρακρατηση", "withholding"],
     "payable": ["πληρωτεο", "πληρωτεο ποσο", "τελικο πληρωτεο", "amount due", "total due"],
+    "discount_total": ["εκπτωση συνολου", "συνολο εκπτωσης", "εκπτωση", "invoice discount", "total discount", "discount"],
 }
 NAME_LABELS = ["επωνυμια", "ονομα", "name", "ονομ μο", "ονοματεπωνυμο"]
-VAT_LABELS = ["α φ μ", "αφμ", "vat number", "vat no", "tax id"]
+VAT_LABELS = ["α φ μ", "αφμ", "vat number", "vat no", "tax id", "vat registration", "vat id", "vat reg no", "vat"]
+
+
+def labels(key: str) -> List[str]:
+    """The known labels of a field, and the ones that people taught."""
+    return LABELS.get(key, []) + kn.words_for(key)
+
+
 CUSTOMER_WORDS = ["πελατη", "πελατης", "παραληπτης", "λογαριασμος", "bill to", "customer", "client"]
 VAT_RATES = (24, 17, 13, 9, 6, 4, 0, 19, 20, 21, 22, 23, 25)
 
 DATE = re.compile(r"(?<!\d)(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)|(?<!\d)(\d{1,2})[./-](\d{1,2})[./-](\d{4}|\d{2})(?!\d)")
+# "November 30, 2026", "30 Nov 2026", "30 Νοεμβρίου 2026"
+WORD_DATE = re.compile(r"(?<!\w)(?:([^\W\d_]{3,12})\.?\s+(\d{1,2})(?:st|nd|rd|th)?,?|(\d{1,2})(?:st|nd|rd|th)?\s+([^\W\d_]{3,12})\.?,?)\s+(\d{4})(?!\d)")
+
+
+def find_dates(text: str) -> List[str]:
+    """Every date in a text, in reading order, as 2026-11-30."""
+    found = kn.dates(text)          # a form that a person taught decides about 11/05/2026
+    taught = {at for at, *_ in found}
+    for m in DATE.finditer(text or ""):
+        if any(abs(m.start() - at) <= 2 for at in taught):
+            continue
+        y, mo, d = m.group(1, 2, 3) if m.group(1) else m.group(6, 5, 4)
+        found.append((m.start(), int(y) + (2000 if len(y) == 2 else 0), int(mo), int(d)))
+    for m in WORD_DATE.finditer(text or ""):
+        month = kn.month_number(m.group(1) or m.group(4))
+        if month and m.start() not in taught:
+            found.append((m.start(), int(m.group(5)), month, int(m.group(2) or m.group(3))))
+    out = []
+    for _, y, mo, d in sorted(found):
+        try:
+            out.append(date(y, mo, d).isoformat())
+        except ValueError:
+            pass
+    return out
+
+
 MONEY = re.compile(r"-?\d[\d.,]*")
 
 
@@ -92,17 +128,12 @@ def parse_value(kind: str, text: str) -> Any:
     if not text:
         return None
     if kind == "date":
-        m = DATE.search(text)
-        if not m:
-            return None
-        y, mo, d = (m.group(1, 2, 3) if m.group(1) else m.group(6, 5, 4))
-        try:
-            return date(int(y) + (2000 if len(y) == 2 else 0), int(mo), int(d)).isoformat()
-        except ValueError:
-            return None
+        return next(iter(find_dates(text)), None)
     if kind == "money":
-        found = [t for t in MONEY.findall(text) if gc.parse_number(t) is not None]
-        return gc.parse_number(found[-1]) if len(found) == 1 else None
+        if kn.current().money and kn.number(text) is not None:
+            return kn.number(text)
+        found = [t for t in MONEY.findall(text) if kn.number(t) is not None]
+        return kn.number(found[-1]) if len(found) == 1 else None
     if kind == "mark":
         m = re.search(r"(?<!\d)\d{15}(?!\d)", text)
         return m.group(0) if m else None
@@ -290,9 +321,15 @@ def _show(v: float) -> str:
 
 def read_document(pdf, template: Dict[str, Any]) -> Dict[str, Any]:
     """Lines and fields. `trusted`: the lines are proven. `complete`: everything is."""
-    lines = lt.read_with_template(pdf, template)
     fields = read_fields(pdf, template.get("fields") or [])
     value = {k: f["value"] for k, f in fields.items()}
+    lines = lt.read_with_template(pdf, template, value)
+    # Reverse charge and exempt invoices print no VAT total. When net and total are the
+    # same and no line has VAT, it is zero.
+    if value.get("vat_total") is None and value.get("net_total") is not None and value.get("grand_total") is not None \
+            and abs(value["net_total"] - value["grand_total"]) <= 0.005 and lines["items"] and not any(it["vatRate"] for it in lines["items"]):
+        value["vat_total"] = 0.0
+        fields["vat_total"] = {"text": "", "value": 0.0, "page": 0, "ok": True, "box": None, "label": None, "derived": True}
     missing = []
     for key in NEEDED:
         name = FIELDS[key][1]
@@ -305,7 +342,9 @@ def read_document(pdf, template: Dict[str, Any]) -> Dict[str, Any]:
         if abs(net + vat - total) > 0.02:
             missing.append(f"Net {_show(net)} + VAT {_show(vat)} does not give the total {_show(total)}")
         if lines["trusted"] and abs(lines["sum"] - net) > 0.02:
-            missing.append(f"The lines add up to {_show(lines['sum'])}, but the net total is {_show(net)}")
+            # The lines mean something else, for example prices that include VAT.
+            text = f"The lines add up to {_show(lines['sum'])}, but the net total is {_show(net)}"
+            lines.update(trusted=False, reasons=lines["reasons"] + [text])
     held, pay = value.get("withholding"), value.get("payable")
     if None not in (total, pay) and held is not None and abs(total - held - pay) > 0.02:
         missing.append(f"Total {_show(total)} less withholding {_show(held)} does not give the payable {_show(pay)}")
@@ -321,6 +360,44 @@ def read_document(pdf, template: Dict[str, Any]) -> Dict[str, Any]:
     lines.pop("bottom", None)
     return {**lines, "fields": fields, "missing": missing,
             "complete": lines["trusted"] and not missing}
+
+
+def line_meanings(pdf, template: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """
+    Reads the invoice with every meaning that a line can have, the likely one first.
+    "fits": the whole invoice agrees with it.
+    """
+    out = []
+    for kind in lt.LINES:
+        got = read_document(pdf, {**template, "lines": kind})
+        first = next((it for it in got["items"] if it.get("printed", {}).get("amount") is not None), None)
+        out.append({"lines": kind, "fits": got["trusted"], "complete": got["complete"],
+                    "why": "" if got["trusted"] else next(iter(got["reasons"]), ""),
+                    "example": first and {**first["printed"], "description": first["description"][:60], "vat": first["vatRate"],
+                                          "net": first["totalPrice"]}})
+    return out
+
+
+def best_meaning(meanings: List[Dict[str, Any]]) -> Optional[str]:
+    """The first that makes everything agree, else the first with proven lines."""
+    return next((m["lines"] for m in meanings if m["complete"]), None) or next((m["lines"] for m in meanings if m["fits"]), None)
+
+
+def learnable(template: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Labels and headings on this invoice that the app did not know, with what they turned out to mean."""
+    out = []
+    plain = lambda s: 2 < len(gc._norm(s)) <= 40 and not re.search(r"\d", s) and re.search(r"[^\W\d_]{3}", s)  # noqa: E731
+    everyone = {w for k in LABELS for w in labels(k)}
+    for f in template.get("fields") or []:
+        label = (f.get("label") or {}).get("text", "").strip(" :#.")
+        if f["key"] in ("supplier_name", "customer_name", "payment_method", "invoice_series", "supplier_vat", "customer_vat"):
+            continue
+        if plain(label) and gc._norm(label) not in everyone:
+            out.append({"kind": "word", "key": label, "value": {"field": f["key"]}, "says": f"“{label}” means {FIELDS[f['key']][1]}"})
+    for column, text in (template.get("headings") or {}).items():
+        if plain(text) and column != "ignore" and kn.heading(text) != column:
+            out.append({"kind": "heading", "key": text, "value": {"column": column}, "says": f"The heading “{text}” is the column {column.replace('_', ' ')}"})
+    return out
 
 
 def _currency(text: str) -> Optional[str]:
@@ -351,7 +428,7 @@ def build_invoice(doc: Dict[str, Any], template: Dict[str, Any], text: str) -> D
         "supplierAddress": issuer.get("address"),
         "client": recipient["name"],
         "clientVat": recipient["vatNumber"],
-        "lineItems": [{**{k: x for k, x in it.items() if k != "ok"}, "currency": currency}
+        "lineItems": [{**{k: x for k, x in it.items() if k not in ("ok", "printed")}, "currency": currency}
                       for it in doc["items"]],
         "subtotal": v.get("net_total"),
         "vatAmount": v.get("vat_total"),
@@ -414,7 +491,8 @@ def read_direct(pdf_bytes: bytes, templates: List[Dict[str, Any]]) -> Optional[D
                 return {
                     "text": text, "invoice": invoice, "seconds": seconds,
                     "info": {"id": template.get("id"), "vat": invoice["supplierVat"], "used": True,
-                             "direct": True, "seconds": seconds, "lines": len(doc["items"]), "reasons": []},
+                             "direct": True, "seconds": seconds, "lines": len(doc["items"]), "reasons": [],
+                             "name": template.get("name"), "meaning": template.get("lines") or "unit"},
                 }
     except Exception as exc:
         log.warning("[Template] direct reading skipped: %s", exc)
@@ -482,8 +560,8 @@ def _unclear(fields: List[Dict[str, Any]]) -> List[str]:
     Without a clerk's template these need their usual printed label beside them.
     Returns the ones that do not have it."""
     label = {f["key"]: (f.get("label") or {}).get("text", "") for f in fields}
-    wanted = {"invoice_number": LABELS["invoice_number"], "invoice_date": LABELS["invoice_date"],
-              "supplier_name": NAME_LABELS, "supplier_vat": VAT_LABELS}
+    wanted = {"invoice_number": labels("invoice_number"), "invoice_date": labels("invoice_date"),
+              "supplier_name": NAME_LABELS + kn.words_for("supplier_name"), "supplier_vat": VAT_LABELS + kn.words_for("supplier_vat")}
 
     def ok(text, known):        # "ΑΕ Α.Φ.Μ.:" too: the label is what stands right before the value
         n = gc._norm(text)
@@ -539,7 +617,16 @@ def read_auto(pdf_bytes: bytes) -> Optional[Dict[str, Any]]:
                 return None
             template["headings"] = lt.capture_headings(page, template["segments"], template["top"])
             template["fields"] = capture_fields(pdf, {**template, "fields": suggest_fields(pdf, template)})
+            for f in template["fields"]:        # counts the taught labels that were used
+                if f.get("label"):
+                    kn.field_of(f["label"]["text"])
             doc = read_document(pdf, template)
+            other = bool(template.get("lines"))
+            if not doc["complete"]:
+                kind = best_meaning([m for m in line_meanings(pdf, template) if m["complete"]])
+                if kind and kind != "unit":
+                    template["lines"], other = kind, True
+                    doc = read_document(pdf, template)
             # Every complaint except a missing number or date means an open question
             # about the amounts.
             header = [f"“{FIELDS[k][1]}”" for k in ("invoice_number", "invoice_date")]
@@ -554,6 +641,9 @@ def read_auto(pdf_bytes: bytes) -> Optional[Dict[str, Any]]:
             invoice["_extraction_method"] = "auto_layout"
             unclear = _header(page, template, doc, invoice)
             certain = doc["complete"] and not set(unclear) - {"supplier_name"}
+            if other:           # proven, but a person has to say once that a line means this
+                unclear.append("lines")
+            invoice["_lines"] = template.get("lines") or "unit"
             complete = certain and not unclear
     except Exception as exc:
         log.warning("[Auto] skipped: %s", exc)
@@ -561,7 +651,7 @@ def read_auto(pdf_bytes: bytes) -> Optional[Dict[str, Any]]:
     seconds = round(time.perf_counter() - t0, 2)
     out = {"text": text, "invoice": invoice, "seconds": seconds, "complete": complete,
            "info": {"id": None, "vat": invoice["supplierVat"], "used": True, "direct": complete, "auto": True,
-                    "seconds": seconds, "lines": len(doc["items"]), "reasons": []}}
+                    "seconds": seconds, "lines": len(doc["items"]), "reasons": [], "meaning": template.get("lines") or "unit"}}
     if complete:
         log.info("[Auto] %s: %d lines and %d fields in %ss, no model used",
                  invoice["supplierVat"], len(doc["items"]), len(doc["fields"]), seconds)
@@ -586,6 +676,7 @@ def read_found(pdf_bytes: bytes) -> Dict[str, Any]:
         template = lt.suggest_layout(page)
         template["headings"] = lt.capture_headings(page, template["segments"], template["top"]) if template["detected"] else {}
         template["fields"] = capture_fields(pdf, {**template, "fields": suggest_fields(pdf, template)})
+        template["lines"] = best_meaning(line_meanings(pdf, template)) or template.get("lines") or "unit"
         doc = read_document(pdf, template)
         invoice = build_invoice(doc, template, text)
         _header(page, template, doc, invoice)
@@ -636,7 +727,7 @@ def ask_header(auto: Dict[str, Any], ask) -> Optional[Dict[str, Any]]:
             or not all(gc._norm(p) in gc._norm(text).split() or gc._norm(p).replace(" ", "") in plain for p in number.split()):
         number = None
     day = parse_value("date", got.get("invoiceDate") or "")
-    dates = {parse_value("date", m.group(0)) for m in DATE.finditer(text)}
+    dates = set(find_dates(text))
     vats = lt.find_vats(text)
     vat = lt.normalise_vat(got.get("issuerVat") or "")
     vat = vat if vat in vats else None
@@ -712,8 +803,8 @@ def suggest_fields(pdf, layout: Dict[str, Any], known: Optional[Dict[str, Any]] 
     except Exception:
         pass
     foot = [v for v in foot if v[1]["y0"] >= lines.get("bottom", 0) - 1]      # not from the table itself
-    target = lines.get("sum") or None
-    all_labels = {l for group in LABELS.values() for l in group} | set(NAME_LABELS + VAT_LABELS)
+    target = lines.get("sum") or None               # the net total, or the total when the lines include VAT
+    all_labels = {l for k in LABELS for l in labels(k)} | set(NAME_LABELS + VAT_LABELS)
     cache: Dict[Tuple, Optional[Dict[str, Any]]] = {}
 
     def label(v):
@@ -751,7 +842,7 @@ def suggest_fields(pdf, layout: Dict[str, Any], known: Optional[Dict[str, Any]] 
         return best
 
     for key in ("invoice_series", "invoice_number", "invoice_date", "mark", "payment_method"):
-        choose(key, head, LABELS[key])
+        choose(key, head, labels(key))
 
     # Two parties: the customer's block starts at its title, or it is on the right.
     titles = [v for v in head if _label_score(v[0], CUSTOMER_WORDS) > 0]
@@ -764,7 +855,7 @@ def suggest_fields(pdf, layout: Dict[str, Any], known: Optional[Dict[str, Any]] 
             vats.append((n, v))
     own = set()
     try:
-        own = {n for n, _ in vats} - set(lt.supplier_vats(" ".join(n for n, _ in vats)))
+        own = {n for n, _ in vats} - set(lt.supplier_vats(" ".join(n for n, _ in vats))) - kn.taught_suppliers()
     except Exception:
         pass
     known_vat = lt.normalise_vat(str(known.get("supplier_vat") or ""))
@@ -772,7 +863,9 @@ def suggest_fields(pdf, layout: Dict[str, Any], known: Optional[Dict[str, Any]] 
     outside = [(n, v) for n, v in vats if n not in own
                and not (title and v[1]["y0"] >= title[1]["y0"] - 1           # the title can be centred over it
                         and title[1]["x0"] - 150 <= v[1]["x0"] <= title[1]["x1"] + 150)]
-    pool = outside or vats
+    # Only the customer's number found: better none than the wrong company.
+    sure = title and not re.search(r"\d|ΚΩΔ", gc._norm(title[0]).upper())
+    pool = outside or ([] if sure else vats)
     supplier = next((v for n, v in pool if n == known_vat), None) or next((v for n, v in pool if n not in own), None)
     customer = next((v for n, v in vats if supplier is None or v is not supplier and n != parse_value("vat", supplier[0])), None)
 
@@ -792,6 +885,14 @@ def suggest_fields(pdf, layout: Dict[str, Any], known: Optional[Dict[str, Any]] 
                  and _is_label(w[0]) and _label_score(w[0], NAME_LABELS) < 0.5]
         exact = [w for w in head if _same("name", w[0], known.get(key))]
         named.sort(key=lambda w: -_label_score(label(w)["text"], NAME_LABELS))
+        # "Anthropic, PBC        Bill to": the seller beside the title, the buyer under it.
+        if not named and title and gc._norm(title[0]) in ("bill to", "billed to", "sold to", "customer"):
+            near = [w for w in pool if re.search(r"[^\W\d_]{2}", w[0]) and gc._norm(w[0]) not in all_labels and w is not title]
+            if key == "supplier_name":
+                near = [w for w in near if abs(_my(w[1]) - _my(title[1])) <= 3 and w[1]["x1"] < title[1]["x0"]]
+            else:
+                near = [w for w in near if abs(w[1]["x0"] - title[1]["x0"]) <= 4 and 0 < _my(w[1]) - _my(title[1]) <= 40]
+            named = sorted(near, key=lambda w: w[1]["y0"])[:1]
         got = (exact or named or [None])[0]
         if got:
             put(key, got)
@@ -804,7 +905,7 @@ def suggest_fields(pdf, layout: Dict[str, Any], known: Optional[Dict[str, Any]] 
 
     def fit(key, v):
         l = label(v)
-        s = _label_score(l["text"], LABELS[key]) if l else 0.0
+        s = _label_score(l["text"], labels(key)) if l else 0.0
         return s + (0.7 if _same("money", parse_value("money", v[0]), known.get(key)) else 0)
 
     best, score = None, 0.0
@@ -817,7 +918,7 @@ def suggest_fields(pdf, layout: Dict[str, Any], known: Optional[Dict[str, Any]] 
             for c, vc in money:
                 if vc is va or vc is vb or abs(a + b - c) > 0.02:
                     continue
-                s = 0.5 + (2 if target and abs(a - target) <= 0.02 else 0)
+                s = 0.5 + (2 if target and min(abs(a - target), abs(c - target)) <= 0.02 else 0)
                 s += fit("net_total", va) + fit("vat_total", vb) + fit("grand_total", vc)
                 s += 0.3 * (abs(_my(va[1]) - _my(vc[1])) < 2) - abs(_my(va[1]) - _my(vc[1])) / 1000
                 if b == 0:
@@ -825,21 +926,33 @@ def suggest_fields(pdf, layout: Dict[str, Any], known: Optional[Dict[str, Any]] 
                 if s > score:
                     best, score = (va, vb, vc), s
     used = []
+    trio = ("net_total", "vat_total", "grand_total")
+    if not (best and score >= 1):           # no VAT printed: net and total are the same amount
+        nets = [(n, v) for n, v in money if fit("net_total", v) >= 0.5 and (not target or abs(n - target) <= 0.02)]
+        alls = [(n, v) for n, v in money if fit("grand_total", v) >= 0.5]
+        pair = next(((a, b) for n, a in nets for m, b in sorted(alls, key=lambda x: -fit("grand_total", x[1]))
+                     if a is not b and abs(n - m) <= 0.005), None)
+        if pair:
+            best, score, trio = pair, 1, ("net_total", "grand_total")
     if best and score >= 1:
-        for key, v in zip(("net_total", "vat_total", "grand_total"), best):
+        for key, v in zip(trio, best):
             put(key, v)
             used.append(v)
-        total = parse_value("money", best[2][0])
+        total = parse_value("money", best[-1][0])
         for key in ("withholding", "payable"):
             pool = [v for _, v in money if all(v is not u for u in used)]
             v = max(pool, key=lambda v: fit(key, v), default=None)
             if v and fit(key, v) >= 0.5:
                 put(key, v)
                 used.append(v)
+        # A discount on the whole invoice: what the lines are more than the net total (or the total).
+        net_ = parse_value("money", best[0][0])
+        for v in money and [v for n, v in money if target and min(abs(target - n - net_), abs(target - n - total)) <= 0.02 and fit("discount_total", v) >= 0.5][:1]:
+            put("discount_total", v)
         got = {f["key"]: f for f in out}
         # Placing only one of the two is fine; placing two that disagree is not.
         if "withholding" in got and "payable" in got:
-            vals = {f: next(n for n, v in money if v is u) for f, u in zip(("withholding", "payable"), used[3:])}
+            vals = {f: next(n for n, v in money if v is u) for f, u in zip(("withholding", "payable"), used[len(trio):])}
             if abs(total - vals["withholding"] - vals["payable"]) > 0.02:
                 out[:] = [f for f in out if f["key"] != "withholding"]
     return out

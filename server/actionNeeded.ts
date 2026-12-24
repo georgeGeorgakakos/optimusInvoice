@@ -46,7 +46,7 @@ export function parseData(json: string | null | undefined): any {
 export function assess(data: any, lines: Line[]): { facts: Fact[]; open: number } {
     // Read from the page without a clear label, so the value can be another one.
     const partly = data._vlm_extraction_method === "auto_layout_partial";
-    const unsure = (key: string) => partly && (!Array.isArray(data._unsure) || data._unsure.includes(key));
+    const unsure = (key: string) => partly && (Array.isArray(data._unsure) ? data._unsure.includes(key) : key !== "lines");
     const net = num(data.subtotal), vat = num(data.vatAmount), total = num(data.totalAmount);
     const sum = lines.reduce((s, l) => s + (num(l.netAmount) ?? 0), 0);
 
@@ -66,7 +66,7 @@ export function assess(data: any, lines: Line[]): { facts: Fact[]; open: number 
         header("supplier_vat", "Supplier ΑΦΜ", text(data.issuer?.vatNumber) ?? text(data.supplierVatNumber)),
         header("invoice_number", "Number", text(data.invoiceNumber)),
         header("invoice_date", "Date", text(data.invoiceDate)),
-        fact("lines", "Lines", lines.length || null, !!linesOff, linesOff),
+        fact("lines", "Lines", lines.length || null, !!linesOff || unsure("lines"), linesOff ?? (Array.isArray(data._unsure) && unsure("lines") ? "Say once what a line means" : undefined)),
         fact("net_total", "Net", net, !!unequal, unequal),
         fact("vat_total", "VAT", vat, !!unequal, unequal),
         fact("grand_total", "Total", total, !!unequal, unequal),

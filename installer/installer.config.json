@@ -1,0 +1,27 @@
+{
+  "version": "1.0.5",
+  "description": "Reads supplier invoices and matches them to your ERP products",
+  "homepage": "https://github.com/georgeGeorgakakos/optimusInvoice",
+  "author": {
+    "name": "George Georgakakos",
+    "email": "george.georgakakos@gmail.com"
+  },
+  "organisation": {
+    "unit": "Information Management Unit (IMU)",
+    "institute": "Institute of Communication and Computer Systems (ICCS)",
+    "university": "National Technical University of Athens (NTUA)",
+    "short": "IMU, ICCS - NTUA"
+  },
+  "license": {
+    "name": "MIT",
+    "file": "../LICENSE"
+  },
+  "copyright": "Copyright (c) 2026 George Georgakakos",
+  "research": [
+    {
+      "name": "Swarmchestrate",
+      "text": "OptimusInvoice is a research prototype on decentralized data management, derived from work in the EU Horizon Europe project Swarmchestrate.",
+      "grant": "Grant Agreement No. 101135012"
+    }
+  ]
+}

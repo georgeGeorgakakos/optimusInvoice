@@ -4,6 +4,7 @@ import {
     IdCard, Percent, ReceiptText, Scissors, Sigma, Tag, UserRound, Wallet, Boxes, Ruler, type LucideIcon,
 } from "lucide-react";
 import type { RouterOutputs } from "@/lib/routerTypes";
+import type { LineKind } from "@shared/lineMeaning";
 
 export type Inspect = RouterOutputs["layoutTemplates"]["inspect"];
 export type Preview = RouterOutputs["layoutTemplates"]["preview"];
@@ -15,7 +16,7 @@ export type ColumnLabel = Saved["segments"][number]["label"];
 export interface FieldBox { key: FieldKey; x0: number; y0: number; x1: number; y1: number; end: boolean }
 export interface Segment { label: ColumnLabel; x0: number; x1: number }
 /** What the clerk edits; undo and redo work on this. */
-export interface Draft { segments: Segment[]; top: number; fields: FieldBox[] }
+export interface Draft { segments: Segment[]; top: number; fields: FieldBox[]; lines: LineKind }
 
 type Group = "Document" | "Parties" | "Totals";
 export const GROUP_COLOR: Record<Group, string> = { Document: "#2563eb", Parties: "#7c3aed", Totals: "#047857" };
@@ -37,6 +38,7 @@ export const FIELDS: Record<FieldKey, { name: string; tag: string; group: Group;
     grand_total:    { name: "Total", tag: "Total", group: "Totals", icon: BadgeEuro, needed: true },
     withholding:    { name: "Withholding tax", tag: "Withheld", group: "Totals", icon: Scissors },
     payable:        { name: "Payable", tag: "Payable", group: "Totals", icon: Wallet },
+    discount_total: { name: "Invoice discount", tag: "Discount", group: "Totals", icon: Scissors },
 };
 export const FIELD_KEYS = Object.keys(FIELDS) as FieldKey[];
 export const GROUPS: Group[] = ["Document", "Parties", "Totals"];
@@ -63,11 +65,12 @@ export const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.ma
 export const round = (v: number) => Math.round(v * 10000) / 10000;
 export const MIN_COLUMN = 0.012;
 
-export function toDraft(t: { segments: Segment[]; top: number; fields?: FieldBox[] }): Draft {
+export function toDraft(t: { segments: Segment[]; top: number; fields?: FieldBox[]; lines?: LineKind }): Draft {
     return {
         segments: t.segments.map(({ label, x0, x1 }) => ({ label, x0, x1 })),
         top: t.top,
         fields: (t.fields ?? []).map(({ key, x0, y0, x1, y1, end }) => ({ key, x0, y0, x1, y1, end: !!end })),
+        lines: t.lines ?? "unit",
     };
 }
 

@@ -27,3 +27,7 @@ optimusdb-data-backup*.tgz
 .env_*
 .env.*
 !.env.example
+
+# Installers (installer/create-installer.mjs)
+installer/output/
+desktop/installer.generated.json

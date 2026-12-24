@@ -11,6 +11,7 @@
 import { asc, eq, sql } from "drizzle-orm";
 import { supplierTemplates, type SupplierTemplate } from "../drizzle/schema";
 import { getDb } from "./db";
+import type { LineKind } from "@shared/lineMeaning";
 
 export const MIN_CONFIRMATIONS = Math.max(
     1,
@@ -25,7 +26,7 @@ export const COLUMN_LABELS = [
 export const FIELD_KEYS = [
     "invoice_series", "invoice_number", "invoice_date", "mark", "payment_method",
     "supplier_name", "supplier_vat", "customer_name", "customer_vat",
-    "net_total", "vat_total", "grand_total", "withholding", "payable",
+    "net_total", "vat_total", "grand_total", "withholding", "payable", "discount_total",
 ] as const;
 
 export interface LayoutSegment {
@@ -62,6 +63,10 @@ export interface Layout {
     early: boolean;
     /** Address, ΔΟΥ etc. from an earlier reading: they do not change per invoice. */
     issuer: Record<string, string> | null;
+    /** What one line means (shared/lineMeaning.ts). */
+    lines: LineKind;
+    /** The location that taught it, when it was accepted from there. */
+    from?: string;
 }
 
 export interface TemplateView extends Layout {
@@ -79,7 +84,7 @@ export interface TemplateView extends Layout {
 }
 
 const EMPTY: Layout = {
-    segments: [], top: 0, headings: {}, fields: [], note: "", anySupplier: false, early: false, issuer: null,
+    segments: [], top: 0, headings: {}, fields: [], note: "", anySupplier: false, early: false, issuer: null, lines: "unit",
 };
 
 function parse<T>(json: string | null | undefined, fallback: T): T {
@@ -163,7 +168,8 @@ export async function confirmTemplate(input: {
     const same =
         !!current &&
         isSameLayout(current.segments, input.layout.segments) &&
-        isSameFields(current.fields, input.layout.fields);
+        isSameFields(current.fields, input.layout.fields) &&
+        current.lines === input.layout.lines;
     const ids = Array.from(new Set([...(same ? current!.confirmedInvoiceIds : []), ...input.invoiceIds]));
     const enough = ids.length >= MIN_CONFIRMATIONS || input.layout.early;
     const values = {
@@ -226,6 +232,7 @@ export async function getActiveTemplatesPayload(invoiceId?: number): Promise<str
                 note: t.note,
                 anySupplier: t.anySupplier,
                 issuer: t.issuer,
+                lines: t.lines,
             }))
         );
     } catch (err) {

@@ -186,9 +186,9 @@ async function command(cmd: string, argcnt: number, dstype: string, criteria: ob
     return data;
 }
 
-const put = (store: string, doc: object) => command("crudput", 1, store, [doc]);
+export const put = (store: string, doc: object) => command("crudput", 1, store, [doc]);
 
-async function getAll(store: string, criteria: object = {}): Promise<any[]> {
+export async function getAll(store: string, criteria: object = {}): Promise<any[]> {
     const data = await command("crudget", 1, store, [criteria]);
     return Array.isArray(data) ? data : [];
 }
@@ -305,6 +305,7 @@ export function syncNow(): Promise<void> {
                 await openStore();
                 await sendWaiting(site);
                 await announce(site);
+                await (await import("./sharedKnowledge")).sendKnowledge(site);
             } catch (err: any) {
                 console.warn(`[Locations] ${err.message}`);
             }

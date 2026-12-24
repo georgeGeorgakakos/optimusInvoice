@@ -23,14 +23,14 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
       - run: pnpm install --frozen-lockfile
-      - run: node desktop/build.mjs
+      - run: node installer/create-installer.mjs --no-test --no-open
       - name: Start the program and read an invoice
         run: ${{ matrix.run }} node desktop/smoke.mjs ${{ matrix.program }}
       - uses: actions/upload-artifact@v4
         with:
           name: OptimusInvoice-${{ matrix.os }}
           path: |
-            dist/desktop/packages/*.exe
-            dist/desktop/packages/*.AppImage
-            dist/desktop/packages/*.deb
+            installer/output/*.exe
+            installer/output/*.AppImage
+            installer/output/*.deb
           if-no-files-found: error

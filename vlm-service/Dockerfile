@@ -267,6 +267,8 @@ COPY qwen35_engine.py    .
 COPY layout_template.py  .
 COPY layout_routes.py    .
 COPY template_fields.py    .
+COPY reading_knowledge.py  .
+COPY layout_suggest.py     .
 COPY geometric_columns.py .
 #                       ^ REQUIRED: Template Studio. vlm_service.py imports the first
 #                         two at startup; geometric_columns.py is their dependency.

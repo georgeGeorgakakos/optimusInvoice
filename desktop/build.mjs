@@ -4,6 +4,9 @@
  *   node desktop/build.mjs                 for this system
  *   node desktop/build.mjs --win --linux   choose (both work on Linux, Windows only on Windows)
  *   node desktop/build.mjs --no-pack       only prepare the parts, for: npm start in desktop/
+ *   node desktop/build.mjs --pack-only     only pack the prepared parts (--config=<file in desktop/>)
+ *
+ * installer/create-installer.mjs uses this file and adds licence, author and research.
  *
  * Needs Node 22, pnpm and internet. Result: dist/desktop/packages/
  * Python and llama.cpp are fixed versions, checked by SHA-256.
@@ -39,7 +42,7 @@ const PARTS = {
 // The Python files that the reading service really uses.
 const READER = [
     "vlm_service", "llama_http", "semantic_extractor", "qwen35_engine", "vision_postprocess", "vision_validator", "vlm_invoice_parser",
-    "template_fields", "layout_template", "layout_routes", "geometric_columns", "client_profile", "mydata_fields", "dispatch_fields",
+    "template_fields", "layout_template", "layout_routes", "layout_suggest", "reading_knowledge", "geometric_columns", "client_profile", "mydata_fields", "dispatch_fields",
     "arithmetic_validator", "supplier_layout_profiles", "ensemble_extractor", "invoice_extractor_advanced", "document_classifier",
     "credit_note_extractor", "cmr_extractor", "dispatch_extractor", "ocr_helper",
 ];
@@ -66,13 +69,37 @@ function unpack(file, dir) {
     else run("tar", ["-xzf", file, "-C", dir]);
 }
 
+// ── Installers ──────────────────────────────────────────────────────────────
+function pack() {
+    step("Packages");
+    const config = flags.find(f => f.startsWith("--config="))?.slice(9) ?? "electron-builder.yml";
+    if (!fs.existsSync(path.join(here, "node_modules"))) run("npm", ["ci", "--no-audit", "--no-fund"], { cwd: here });
+    // Forward slashes and quotes: NODE_OPTIONS reads a backslash as an escape, and the path can have spaces.
+    const helper = `--require "${path.join(here, "win-tools.cjs").replace(/\\/g, "/")}"`;
+    for (const t of targets)
+        run("npx", ["electron-builder", "--config", config, `--${t}`, "--x64", "--publish", "never"], {
+            cwd: here, env: t === "win" ? { ...process.env, NODE_OPTIONS: helper } : process.env,
+        });
+    console.log(`\nDone: ${path.join(out, "packages")}`);
+}
+if (flags.includes("--pack-only")) { pack(); process.exit(0); }
+
 // ── The app: pages and server ───────────────────────────────────────────────
 step("App");
 if (!fs.existsSync(path.join(root, "node_modules"))) run("pnpm", ["install", "--frozen-lockfile"]);
-run("npx", ["vite", "build"]);
+const used = new Set();                 // files that really are in the app, for the licence list
+{
+    const { build } = await import("vite");
+    process.chdir(root);
+    await build({
+        configFile: path.join(root, "vite.config.ts"),
+        plugins: [{ name: "used-files", generateBundle(_o, bundle) { for (const c of Object.values(bundle)) for (const [id, m] of Object.entries(c.modules ?? {})) if (m.renderedLength) used.add(id); } }],
+    });
+}
 const esbuild = createRequire(path.join(root, "package.json"))("esbuild");
 const server = fresh(path.join(out, "server"));
-await esbuild.build({
+const { metafile } = await esbuild.build({
+    metafile: true,
     entryPoints: [path.join(root, "server/_core/index.ts")], outfile: path.join(server, "index.mjs"),
     bundle: true, platform: "node", target: "node22", format: "esm", legalComments: "none", logLevel: "warning",
     define: { "process.env.OPTIMUS_BUNDLE": '"desktop"' },
@@ -85,6 +112,9 @@ await esbuild.build({
         },
     }],
 });
+for (const o of Object.values(metafile.outputs)) for (const [f, i] of Object.entries(o.inputs)) if (i.bytesInOutput) used.add(path.resolve(root, f));
+const packageOf = f => /^\0?(.*[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+)[\\/]/.exec(f)?.[1];
+fs.writeFileSync(path.join(out, "packages-used.json"), JSON.stringify([...new Set([...used].map(packageOf).filter(Boolean))].sort(), null, 1));
 fs.cpSync(path.join(root, "dist", "public"), path.join(server, "public"), { recursive: true });
 
 // ── Python, reading service and llama.cpp for each system ───────────────────
@@ -141,12 +171,4 @@ fs.copyFileSync(path.join(root, "electron/assets/icon.png"), path.join(here, "ic
 
 if (flags.includes("--no-pack")) process.exit(0);
 
-// ── Installers ──────────────────────────────────────────────────────────────
-step("Packages");
-if (!fs.existsSync(path.join(here, "node_modules"))) run("npm", ["ci", "--no-audit", "--no-fund"], { cwd: here });
-for (const t of targets)
-    run("npx", ["electron-builder", "--config", "electron-builder.yml", `--${t}`, "--x64", "--publish", "never"], {
-        cwd: here,
-        env: t === "win" && !HOST_WIN ? { ...process.env, NODE_OPTIONS: `--require ${path.join(here, "win-on-linux.cjs")}` } : process.env,
-    });
-console.log(`\nDone: ${path.join(out, "packages")}`);
+pack();

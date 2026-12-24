@@ -12,11 +12,12 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { trpc } from "@/lib/trpc";
 import {
-  ArrowUpDown, Database, Download, Edit2, FileUp, GitBranch, Link2, Search,
+  ArrowUpDown, BookOpen, Database, Download, Edit2, FileUp, GitBranch, Link2, Search,
   Trash2, Users, X, Check, AlertCircle,
 } from "lucide-react";
 import { DropFile } from "@/components/products/ImportProducts";
 import ProductPicker from "@/components/products/ProductPicker";
+import ReadingKnowledge from "@/components/ReadingKnowledge";
 import { useProductsChanged } from "@/components/products/ProductsTable";
 import type { RouterOutputs } from "@/lib/routerTypes";
 import { download, guessColumns, readTable, today, xlsxBlob } from "@/lib/tableFile";
@@ -35,7 +36,7 @@ function fmtDate(d: string | Date | null | undefined) {
 }
 
 export default function KnowledgeBase() {
-  const [tab, setTab] = useState("mappings");
+  const [tab, setTab] = useState(() => new URLSearchParams(window.location.search).get("tab") ?? "mappings");
   const [search, setSearch] = useState(() => new URLSearchParams(window.location.search).get("q") ?? "");
   const [editMapping, setEditMapping] = useState<any>(null);
   const [deleteTarget, setDeleteTarget] = useState<{ type: "mapping" | "rule"; id: number; label: string } | null>(null);
@@ -158,7 +159,7 @@ export default function KnowledgeBase() {
           <div className="flex items-center justify-between">
             <div>
               <h1 className="text-xl font-bold tracking-tight text-slate-900">Knowledge Base</h1>
-              <p className="text-sm text-slate-500 mt-0.5">What each supplier calls your products. New invoices look here first.</p>
+              <p className="text-sm text-slate-500 mt-0.5">What each supplier calls your products, and how invoices are printed. New invoices look here first.</p>
             </div>
             <div className="flex items-center gap-2">
               <Button variant="outline" size="sm" className="text-xs h-8 gap-1.5" onClick={exportExcel}>
@@ -223,11 +224,16 @@ export default function KnowledgeBase() {
                     <TabsTrigger value="suppliers" className="text-xs px-3 h-7">
                       <Users className="h-3 w-3 mr-1.5" />Suppliers ({filteredSuppliers.length})
                     </TabsTrigger>
+                    <TabsTrigger value="reading" className="text-xs px-3 h-7">
+                      <BookOpen className="h-3 w-3 mr-1.5" />Reading
+                    </TabsTrigger>
                   </TabsList>
                 </Tabs>
               </div>
             </CardHeader>
             <CardContent className="p-0 pt-3">
+              {tab === "reading" && <ReadingKnowledge search={search} />}
+
               {/* ── MAPPINGS TAB ── */}
               {tab === "mappings" && (
                   <div className="overflow-x-auto">
