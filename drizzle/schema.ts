@@ -136,6 +136,11 @@ export const invoices = mysqlTable("invoices", {
   // invoice without it is waiting, and the background sync tries again.
   sharedAt: timestamp("sharedAt"),
   shareError: text("shareError"),
+
+  // ── Several invoices in one PDF (server/splitInvoices.ts) ─────────────────
+  sourceFileKey: varchar("sourceFileKey", { length: 512 }), // the file as it was uploaded
+  sourcePages: varchar("sourcePages", { length: 32 }),      // its pages, "1" or "2-3". Null: not looked at yet
+  splitInfo: text("splitInfo"),                             // JSON SplitInfo
 });
 
 export type Invoice = typeof invoices.$inferSelect;

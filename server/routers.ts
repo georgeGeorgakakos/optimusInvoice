@@ -254,8 +254,20 @@ export const appRouter = router({
                     );
                 }
 
+                // Several invoices in this PDF? Looked at now, so that they appear in the list
+                // while other invoices are being read. If it fails, the worker does it.
+                void import("./splitInvoices").then(m => m.splitIfNeeded(invoiceId as number)).catch(() => {});
+
                 return { invoiceId, url };
             }),
+
+        /** Which pages of the uploaded file this invoice has. */
+        pages: protectedProcedure.input(z.object({ invoiceId: z.number().int().positive() }))
+            .query(async ({ input, ctx }) => (await import("./splitInvoices")).pagesOf(input.invoiceId, ctx.user.id)),
+        joinPrevious: protectedProcedure.input(z.object({ invoiceId: z.number().int().positive() }))
+            .mutation(async ({ input, ctx }) => ({ invoiceId: await (await import("./splitInvoices")).joinPrevious(input.invoiceId, ctx.user.id) })),
+        splitBefore: protectedProcedure.input(z.object({ invoiceId: z.number().int().positive(), page: z.number().int().min(2) }))
+            .mutation(async ({ input, ctx }) => ({ invoiceId: await (await import("./splitInvoices")).splitBefore(input.invoiceId, input.page, ctx.user.id) })),
 
         // ─────────────────────────────────────────────────────────────────────────
         // QUEUE EDIT 2: `process` is now a THIN ENQUEUE.

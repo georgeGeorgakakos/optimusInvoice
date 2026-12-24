@@ -15,6 +15,7 @@ import { tellChoice } from "@/components/products/WaitingLines";
 import DuplicateNotice, { useDuplicates } from "@/components/DuplicateNotice";
 import { savedClerkName } from "@/lib/clerkName";
 import { ActionCard, StopButton } from "@/components/ActionCard";
+import PagesCard from "@/components/PagesCard";
 import { HowItWasRead } from "@/components/ReadingKnowledge";
 import { getProcessingTiming, fmtDuration, durationTone } from "@/lib/processingTime";
 import ProcessingTimeline from "@/components/ProcessingTimeline";
@@ -1173,6 +1174,8 @@ export default function InvoiceDetail() {
           {!isProcessing && action && !["products", "approve"].includes(action.reason) && (
               <ActionCard action={action} inInvoice onChanged={() => { refetch(); actions.refetch(); }} />
           )}
+
+          {data?.invoice && <PagesCard invoiceId={data.invoice.id} status={data.invoice.status} />}
 
           {!isProcessing && extractedData?._layout_template && <HowItWasRead info={extractedData._layout_template} />}
 

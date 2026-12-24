@@ -386,7 +386,7 @@ services:
       VLM_SERVICE_URL: "http://vlm:8100"
       JWT_SECRET: "${JWT_SECRET:-change-me-in-production-generate-64-char-hex}"
       VLM_ENGINE: "${VLM_ENGINE:-auto}"
-      VLM_TIMEOUT: "600000"
+      VLM_TIMEOUT: "2400000"
       BUSINESS_PORTAL_API_KEY: "${BUSINESS_PORTAL_API_KEY:-}"
     volumes:
       - uploads:/app/uploads

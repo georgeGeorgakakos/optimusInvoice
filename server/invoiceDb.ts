@@ -66,6 +66,8 @@ export async function getInvoicesByUserId(userId: number) {
             createdAt: invoices.createdAt,
             updatedAt: invoices.updatedAt,
             approvedAt: invoices.approvedAt,
+            sourcePages: invoices.sourcePages,
+            splitInfo: invoices.splitInfo,
             processedAt: invoices.processedAt,
             queuedAt: invoices.queuedAt,
             startedAt: invoices.startedAt,

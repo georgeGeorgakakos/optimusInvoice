@@ -36,6 +36,7 @@ PDF in → OCR / vision models → validated invoice JSON → product matching w
 | **Start here:** see how it works and what each button calls | **[How it works](docs/HOW_IT_WORKS.md)** |
 | Teach the app a supplier's invoice, or fix one that waits for me | [Template Studio](docs/TEMPLATE_STUDIO.md) |
 | Teach it a foreign date, a number format or what a line means, and share that with other locations | [Reading knowledge](docs/READING_KNOWLEDGE.md) |
+| Upload one PDF with several invoices | [Several invoices in one PDF](docs/SEVERAL_INVOICES.md) |
 | Install it on Windows or Linux without Docker | [Desktop app](docs/DESKTOP.md) |
 | Create the installation file for Windows or Linux | [Installer](installer/README.md) |
 | Run it with Docker | [Deployment](#15-deployment) |
@@ -380,6 +381,7 @@ timeline
 | **Surya** | Loaded at every startup, next to the text model | Loads only when a scan needs it (`SURYA_PRELOAD=1` for the old behaviour) |
 | **Template Studio** | – | Drag and drop, automatic placement, changes by prompt, try-out on earlier invoices. See the [guide](docs/TEMPLATE_STUDIO.md) |
 | **Reading knowledge** | – | Teach dates, numbers, suppliers and line meanings. Suggestions of a model. Shared between locations. See the [guide](docs/READING_KNOWLEDGE.md) |
+| **Several invoices in one PDF** | – | Finds where each invoice starts, with one or more pages. Proves the header with the myDATA UID. See the [guide](docs/SEVERAL_INVOICES.md) |
 | **Centred descriptions, discounts in €, empty columns** | Table not recognised | Read correctly, including the timologio form |
 | **Locations** | The catalogue push called addresses that OptimusDB doesn't have | Removed. Approved invoices are shared through `crudput` (§2.6) |
 | **Payable and withholding** | Dropped between the extraction service and the app | Stored with the invoice |
@@ -430,6 +432,7 @@ flowchart LR
 | [`docs/HOW_IT_WORKS.md`](docs/HOW_IT_WORKS.md) | **Start here.** How an invoice moves through the system, and which code each button calls | 🟢 New |
 | [`docs/TEMPLATE_STUDIO.md`](docs/TEMPLATE_STUDIO.md) | Template Studio: how to teach a supplier, what is checked, limits, API | 🟢 New |
 | [`docs/READING_KNOWLEDGE.md`](docs/READING_KNOWLEDGE.md) | What people teach the app: formats, suppliers, line meanings, model suggestions, sharing, API | 🟢 New |
+| [`docs/SEVERAL_INVOICES.md`](docs/SEVERAL_INVOICES.md) | One PDF with several invoices: signs, rules, UID proof, joining and splitting | 🟢 New |
 | [`installer/README.md`](installer/README.md) | One script that makes the Windows or Linux installation file, with licence, author and research | 🟢 New |
 | [`docs/SAVINGS_AND_ROI.md`](docs/SAVINGS_AND_ROI.md) | How the Dashboard estimates time and cost saved, what it leaves out, and how to calculate a real ROI | 🟢 New |
 | [`docs/DESKTOP.md`](docs/DESKTOP.md) | The desktop app for Windows and Linux: installing, Add-ons, building the installers | 🟢 New |
@@ -1074,6 +1077,7 @@ When something changes, update the matching section:
 | the OptimusDB service | §6.1, §6.2, §17 |
 | Template Studio | [TEMPLATE_STUDIO.md](docs/TEMPLATE_STUDIO.md) |
 | teaching, line meanings, suggestions or shared knowledge | [READING_KNOWLEDGE.md](docs/READING_KNOWLEDGE.md) |
+| how a PDF is divided into invoices | [SEVERAL_INVOICES.md](docs/SEVERAL_INVOICES.md) |
 | a doc in `docs/` | the **Guides** menu at the top, and the §5 status column |
 
 The figures in `docs/figures/readme_*.svg` are hand-written SVG (no build step) and open in any editor. Mermaid blocks render natively on GitHub.

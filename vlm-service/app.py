@@ -42,6 +42,7 @@ from pydantic import BaseModel, Field
 from vlm_invoice_parser import parse_invoice_fields   # regex-based (fallback)
 from semantic_extractor import get_extractor           # LLM-based (primary when Ollama available)
 from vision_validator import validate_vision_extraction  # internal-consistency checks for qwen/gemma
+import page_splitter                                   # several invoices in one PDF
 from layout_routes import router as layout_router       # Template Studio endpoints (/layout/*)
 from template_fields import ask_header, read_auto, read_direct, supplier_hint   # whole invoices without the long prompt
 import reading_knowledge as kn
@@ -928,6 +929,8 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
     import tempfile, os
     t0        = time.perf_counter()
     pdf_bytes = await file.read()
+    # Scanning apps can hide a text without Greek under the picture: then it is a scan.
+    pdf_bytes = await _in_thread(page_splitter.without_bad_text, pdf_bytes)
     b64       = base64.b64encode(pdf_bytes).decode()
 
     used_engine = engine if engine != "auto" else "surya"

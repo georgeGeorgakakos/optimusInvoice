@@ -178,13 +178,13 @@ Rules:
 
 
 def _pdf_to_png_b64(pdf_bytes: bytes, dpi: int, max_pages: int = 1) -> List[str]:
-    """Rasterize PDF pages to base64-encoded PNG strings (no data: prefix)."""
+    """The pages of the invoice as base64 PNG (no data: prefix). Blank backs and terms are left out."""
     from pdf2image import convert_from_bytes
-    images = convert_from_bytes(pdf_bytes, dpi=dpi)[:max_pages]
+    from page_splitter import pages_to_read
     out: List[str] = []
-    for img in images:
+    for n in pages_to_read(pdf_bytes, max_pages):
         buf = io.BytesIO()
-        img.save(buf, format="PNG")
+        convert_from_bytes(pdf_bytes, dpi=dpi, first_page=n, last_page=n)[0].save(buf, format="PNG")
         out.append(base64.b64encode(buf.getvalue()).decode("ascii"))
     return out
 
@@ -414,13 +414,16 @@ def wait_until_ready(max_wait: float) -> bool:
     return False
 
 
+VISION_MAX_PAGES = int(os.getenv("VISION_MAX_PAGES", "6"))     # each page of a scan takes minutes on a CPU
+
+
 def extract_invoice_from_pdf_bytes(
         pdf_bytes: bytes,
         reference_text: Optional[str] = None,
-        max_pages: int = 1,
+        max_pages: int = VISION_MAX_PAGES,
 ) -> Dict[str, Any]:
     """
-    Run Qwen3.5-4B (via the llama-server sidecar) on the first page of a PDF.
+    Run Qwen3.5-4B (via the llama-server sidecar) on each page of an invoice.
 
     `reference_text` (optional): the PDF's native pdfplumber text, passed to the
     shared post-processor so the full cross-reference validation runs (currency,
@@ -433,25 +436,29 @@ def extract_invoice_from_pdf_bytes(
     pages = _pdf_to_png_b64(pdf_bytes, dpi=QWEN35_DPI, max_pages=max_pages)
     if not pages:
         raise RuntimeError("Qwen3.5: PDF produced no pages")
-    b64 = pages[0]
-    log.info(f"[Qwen35] Page rasterized at dpi={QWEN35_DPI} → {len(b64)} b64 chars; "
-             f"POST {QWEN35_SERVICE_URL}")
+    log.info(f"[Qwen35] {len(pages)} page(s) at dpi={QWEN35_DPI}; POST {QWEN35_SERVICE_URL}")
 
-    # Serialize: single-slot CPU server + KV-cache bug guard.
-    with _REQUEST_LOCK:
-        raw_text = _post_chat(b64, QWEN35_MAX_TOKENS)
-        if _looks_like_garbage(raw_text):
-            log.warning("[Qwen35] First response looked corrupt (possible KV bug) — "
-                        "resetting server state and retrying once")
-            _try_reset_server()
+    # One page at a time: several pictures do not fit in the model's context.
+    texts = []
+    for b64 in pages:
+        # Serialize: single-slot CPU server + KV-cache bug guard.
+        with _REQUEST_LOCK:
             raw_text = _post_chat(b64, QWEN35_MAX_TOKENS)
+            if _looks_like_garbage(raw_text):
+                log.warning("[Qwen35] First response looked corrupt (possible KV bug) — "
+                            "resetting server state and retrying once")
+                _try_reset_server()
+                raw_text = _post_chat(b64, QWEN35_MAX_TOKENS)
+        texts.append(raw_text)
+    raw_text = "\n\n".join(texts)
 
     elapsed = round(time.perf_counter() - t0, 2)
     log.info(f"[Qwen35] Response in {elapsed}s — {len(raw_text)} chars")
     if raw_text:
         log.info(f"[Qwen35] Output preview: {raw_text[:200]}")
 
-    structured = _parse_json_output(raw_text)
+    from page_splitter import merge_pages
+    structured = merge_pages([_parse_json_output(t) for t in texts])
 
     # Shared vision post-processing (number normalization + VAT guard + full
     # validation when reference_text is supplied). Wrapped so it never breaks.

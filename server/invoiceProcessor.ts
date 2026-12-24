@@ -90,6 +90,11 @@ export async function processInvoiceById(
     const { classifyAndExtract } = await import("./python-integration");
     const { matchInvoice, supplierOfInvoice } = await import("./matchingDb");
 
+    // Several invoices in one PDF: this one keeps its own pages, the others get their own row.
+    await report("Checking the pages");
+    const { splitIfNeeded, applyProven } = await import("./splitInvoices");
+    await splitIfNeeded(invoiceId);
+
     const invoice = await getInvoiceById(invoiceId);
     if (!invoice || invoice.userId !== userId) {
         throw new Error("Invoice not found");
@@ -235,6 +240,8 @@ export async function processInvoiceById(
             const { recordTemplateUse } = await import("./layoutTemplateDb");
             await recordTemplateUse(Number(usedTemplate.id), usedTemplate.used === true);
         }
+
+        applyProven(invoice, extractionResult);
 
         // ═══ STEP 2: Store document type ═══
         await updateInvoiceDocumentType(invoiceId, docType);

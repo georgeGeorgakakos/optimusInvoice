@@ -78,6 +78,8 @@ Step by step in the code:
 | 9 | A copy is written as a JSON file | `writeExtraction()` | `extractionExporter.ts` |
 | 10 | The clerk is notified | `createNotification()` | `invoiceDb.ts` |
 
+**One PDF with several invoices** is divided first: `splitIfNeeded()` in `server/splitInvoices.ts` adds a row for each. See [Several invoices in one PDF](SEVERAL_INVOICES.md).
+
 You can close the browser after step 1. The page only asks the app every few seconds how far it is.
 
 ## 3. How an invoice is read

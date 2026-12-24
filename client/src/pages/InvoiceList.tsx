@@ -111,7 +111,10 @@ const DATE_FILTERS = [
 
 export default function InvoiceList() {
   const [, setLocation] = useLocation();
-  const { data: invoices, isLoading, refetch } = trpc.invoices.list.useQuery();
+  const { data: invoices, isLoading, refetch } = trpc.invoices.list.useQuery(undefined, {
+    // Invoices that are found in an uploaded file appear by themselves.
+    refetchInterval: q => ((q.state.data as any[] | undefined)?.some(i => i.status === "queued" || i.status === "processing") ? 5000 : false),
+  });
   const [search, setSearch] = useState("");
   const [activeTab, setActiveTab] = useState("all");
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
@@ -804,6 +807,14 @@ export default function InvoiceList() {
                             {invoice.supplierName}
                           </span>
                               )}
+                              {(() => {
+                                const s = (() => { try { return JSON.parse(invoice.splitInfo || "null"); } catch { return null; } })();
+                                return s && s.filePages > 1 && (
+                                    <span className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${s.sure ? "border-slate-200 bg-slate-50 text-slate-600" : "border-amber-300 bg-amber-50 text-amber-900"}`}>
+                                      {invoice.sourcePages?.includes("-") ? "Pages" : "Page"} {invoice.sourcePages} of {s.filePages}{s.sure ? "" : ": check the pages"}
+                                    </span>
+                                );
+                              })()}
                               {/* Uploader attribution */}
                               {invoice.uploaderName && (
                                   <span className="text-[10px] text-slate-400 flex items-center gap-0.5">

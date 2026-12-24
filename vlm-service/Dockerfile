@@ -61,6 +61,8 @@ FROM python:3.11-slim
 # rm -rf /var/lib/apt/lists/*: remove apt cache to keep image layer small
 RUN apt-get update && apt-get install -y --no-install-recommends \
     poppler-utils \
+    tesseract-ocr \
+    tesseract-ocr-ell \
     libgl1 \
     libglib2.0-0 \
     wget \
@@ -225,6 +227,9 @@ RUN CMAKE_ARGS="-DGGML_CUDA=OFF -DGGML_METAL=OFF -DGGML_BLAS=OFF" \
 # These RUN commands execute during docker build and fail the build immediately
 # if any package is broken or has a missing dependency — better to catch it
 # here than at container startup when an invoice arrives.
+# Reads QR codes, to tell invoices in one PDF apart. The app works without it.
+RUN pip install --no-cache-dir "zxing-cpp>=2.2" || echo "zxing-cpp not installed: QR codes are not read"
+
 RUN python -c "import transformers; print('transformers=' + transformers.__version__)"
 RUN printf 'import sys\ntry:\n    from surya.model.detection.model import load_model as det\n    from surya.model.recognition.model import load_model as rec\n    print("surya 0.6.x API OK")\nexcept ImportError:\n    from surya.detection import DetectionPredictor\n    from surya.recognition import RecognitionPredictor\n    print("surya 0.8.x API OK")\n' > /tmp/check_surya.py && python /tmp/check_surya.py
 RUN python -c "from llama_cpp import Llama; print('llama-cpp-python OK')"
@@ -269,6 +274,7 @@ COPY layout_routes.py    .
 COPY template_fields.py    .
 COPY reading_knowledge.py  .
 COPY layout_suggest.py     .
+COPY page_splitter.py      .
 COPY geometric_columns.py .
 #                       ^ REQUIRED: Template Studio. vlm_service.py imports the first
 #                         two at startup; geometric_columns.py is their dependency.

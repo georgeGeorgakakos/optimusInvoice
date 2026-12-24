@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field
 
 import layout_suggest
 import layout_template as lt
+import page_splitter
 import reading_knowledge as kn
 import template_fields as tf
 
@@ -60,6 +61,11 @@ class TeachRequest(BaseModel):
     value: str = Field(default="", max_length=60)
 
 
+class CutRequest(BaseModel):
+    pdf_b64: str
+    groups: List[List[int]] = Field(min_length=1, max_length=500)
+
+
 class SuggestRequest(Request_):
     key: str
 
@@ -79,7 +85,7 @@ def _ready(req: Request_):
 def _open(pdf_b64: str):
     import pdfplumber
     try:
-        data = base64.b64decode(pdf_b64)
+        data = page_splitter.without_bad_text(base64.b64decode(pdf_b64))
         pdf = pdfplumber.open(io.BytesIO(data))
         if not pdf.pages:
             raise ValueError("no pages")
@@ -222,3 +228,27 @@ def assist(req: AssistRequest) -> Dict[str, Any]:
         except RuntimeError as exc:
             raise HTTPException(503, str(exc))
     return {**result, "seconds": round(time.perf_counter() - t0, 1)}
+
+
+# ── Several invoices in one PDF ───────────────────────────────────────────────
+@router.post("/split")
+def split(req: Request_):
+    """Which pages belong to which invoice. With more than one invoice, a PDF for each."""
+    try:
+        data = base64.b64decode(req.pdf_b64)
+        out = page_splitter.split(data, req.knowledge)
+        if len(out["invoices"]) > 1:
+            for invoice, pdf in zip(out["invoices"], page_splitter.cut(data, [i["pages"] for i in out["invoices"]])):
+                invoice["pdf_b64"] = base64.b64encode(pdf).decode()
+        return out
+    except Exception as exc:
+        raise HTTPException(422, f"The pages could not be checked: {exc}")
+
+
+@router.post("/cut")
+def cut(req: CutRequest):
+    """The PDFs for groups of pages that a person chose."""
+    try:
+        return {"pdfs": [base64.b64encode(p).decode() for p in page_splitter.cut(base64.b64decode(req.pdf_b64), req.groups)]}
+    except Exception as exc:
+        raise HTTPException(422, str(exc))
