@@ -207,7 +207,7 @@ The Processing Queue lists every invoice that waits for a person, with what was 
 | Mark | Meaning |
 |---|---|
 | Stopped | Someone pressed Stop. The values that can be read without a model are shown |
-| Not read | The reading failed. The reason is on the card |
+| Failed | The reading, or the posting to the ERP, failed. The reason is on the card |
 | To complete | A value is missing, has no clear label, or the amounts do not agree |
 | Products to choose | Everything was read, but a line has no ERP product |
 | Waiting for approval | Everything is ready |

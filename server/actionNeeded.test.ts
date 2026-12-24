@@ -36,6 +36,11 @@ describe("what is still open on an invoice", () => {
         expect(actionFor(row("pending", found), [])).toMatchObject({ reason: "stopped", next: "read", open: 0, lines: [{ net: 100 }] });
         expect(actionFor(row("pending", { _digital: false }), [])).toMatchObject({ next: "read", open: 8 });
     });
+    it("a failed posting to the ERP is not a failed reading", () => {
+        expect(actionFor(row("failed", DATA, { errorMessage: "SoftOne: no connection" }), [LINE]))
+            .toMatchObject({ reason: "failed", next: "approve", message: "SoftOne: no connection" });
+        expect(actionFor(row("failed", {}), [])).toMatchObject({ reason: "failed", next: "template" });
+    });
     it("nothing to do while it is read or after approval", () => {
         expect(actionFor(row("processing"), [])).toBeNull();
         expect(actionFor(row("review_needed", DATA, { approvedAt: new Date() }), [LINE])).toBeNull();

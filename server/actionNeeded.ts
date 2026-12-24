@@ -84,7 +84,8 @@ export function actionFor(row: Row, saved: Line[]): Action | null {
     const { facts, open } = assess(data, lines);
     const unmatched = saved.filter(l => l.matchStatus === "pending" || l.matchStatus === "failed").length;
     const digital = data._digital === false ? false : data._digital === true ? true : null;
-    const unread = row.status === "pending" || row.status === "failed";
+    // "failed" with saved lines: it was read, and posting it to the ERP failed.
+    const unread = row.status === "pending" || (row.status === "failed" && !saved.length);
 
     const reason: Action["reason"] = row.status === "failed" ? "failed" : row.status === "pending" ? "stopped"
         : open ? "check" : unmatched ? "products" : "approve";
@@ -96,7 +97,7 @@ export function actionFor(row: Row, saved: Line[]): Action | null {
         fileName: (row.pdfFileKey?.split("/").pop() ?? `Invoice #${row.id}`).replace(/^\d{13}-/, ""),
         supplier: text(data.issuer?.name) ?? text(data.supplierName),
         reason, next, digital, facts, open,
-        message: unread ? row.errorMessage ?? null : data.reason ? String(data.reason) : null,
+        message: unread || row.status === "failed" ? row.errorMessage ?? null : data.reason ? String(data.reason) : null,
         lines: lines.slice(0, 50).map(l => ({
             description: String(l.description ?? ""), quantity: num(l.quantity), unitPrice: num(l.unitPrice), net: num(l.netAmount),
             matched: l.matchStatus === "matched" || l.matchStatus === "manual",

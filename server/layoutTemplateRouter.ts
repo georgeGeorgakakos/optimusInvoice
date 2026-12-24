@@ -407,8 +407,9 @@ export const layoutTemplateRouter = router({
             // was still open on it. A finished one keeps the clerk's own changes.
             const { actionFor } = await import("./actionNeeded");
             const { getLineItemsByInvoiceId, requeueInvoice } = await import("./invoiceDb");
-            const action = actionFor(invoice, await getLineItemsByInvoiceId(invoiceId));
-            const reread = read.complete && !!action && (action.open > 0 || action.reason === "stopped" || action.reason === "failed");
+            const lines = await getLineItemsByInvoiceId(invoiceId);
+            const action = actionFor(invoice, lines);
+            const reread = read.complete && !!action && (action.open > 0 || !lines.length);
             if (reread) await requeueInvoice(invoiceId, true);
             return { ...saved, reread };
         }),

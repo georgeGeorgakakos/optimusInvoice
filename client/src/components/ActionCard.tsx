@@ -14,7 +14,7 @@ import type { Action } from "../../../server/actionNeeded";
 
 const REASON: Record<Action["reason"], { text: string; style: string }> = {
     stopped:  { text: "Stopped",               style: "border-slate-300 bg-slate-100 text-slate-700" },
-    failed:   { text: "Not read",              style: "border-red-200 bg-red-50 text-red-800" },
+    failed:   { text: "Failed",                style: "border-red-200 bg-red-50 text-red-800" },
     check:    { text: "To complete",           style: "border-amber-300 bg-amber-50 text-amber-900" },
     products: { text: "Products to choose",    style: "border-blue-200 bg-blue-50 text-blue-800" },
     approve:  { text: "Waiting for approval",  style: "border-emerald-200 bg-emerald-50 text-emerald-800" },
@@ -35,7 +35,7 @@ export function ActionCard({ action: a, onChanged, inInvoice = false }: { action
     const doubt = a.open - missing;
     const studio = () => go(`/templates?invoice=${a.invoiceId}`);
     const open = () => go(`/invoices/${a.invoiceId}`);
-    const unread = a.reason === "stopped" || a.reason === "failed";
+    const unread = a.reason === "stopped" || (a.reason === "failed" && a.next !== "products" && a.next !== "approve");
     const readAgain = (
         <Button size="sm" variant={a.next === "read" ? "default" : "outline"} disabled={again.isPending} onClick={() => again.mutate({ invoiceId: a.invoiceId })}>
             {again.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />} Read again
