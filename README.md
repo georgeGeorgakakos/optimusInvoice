@@ -41,6 +41,7 @@ PDF in → OCR / vision models → validated invoice JSON → product matching w
 | Create the installation file for Windows or Linux | [Installer](installer/README.md) |
 | Run it with Docker | [Deployment](#15-deployment) |
 | Understand the savings on the Dashboard, or calculate the ROI | [Savings and ROI](docs/SAVINGS_AND_ROI.md) |
+| See every framework, library, model and service, with licences | [Technologies](docs/TECHNOLOGIES.md) |
 | Find out why something does not work | [Operations & health](#17-operations--health) |
 
 <details>
@@ -433,6 +434,7 @@ flowchart LR
 | [`docs/TEMPLATE_STUDIO.md`](docs/TEMPLATE_STUDIO.md) | Template Studio: how to teach a supplier, what is checked, limits, API | 🟢 New |
 | [`docs/READING_KNOWLEDGE.md`](docs/READING_KNOWLEDGE.md) | What people teach the app: formats, suppliers, line meanings, model suggestions, sharing, API | 🟢 New |
 | [`docs/SEVERAL_INVOICES.md`](docs/SEVERAL_INVOICES.md) | One PDF with several invoices: signs, rules, UID proof, joining and splitting | 🟢 New |
+| [`docs/TECHNOLOGIES.md`](docs/TECHNOLOGIES.md) | Every framework, library, AI model and outside service: version, licence, where it is used, what leaves the computer. Interactive page: `docs/technologies/index.html` | 🟢 New |
 | [`installer/README.md`](installer/README.md) | One script that makes the Windows or Linux installation file, with licence, author and research | 🟢 New |
 | [`docs/SAVINGS_AND_ROI.md`](docs/SAVINGS_AND_ROI.md) | How the Dashboard estimates time and cost saved, what it leaves out, and how to calculate a real ROI | 🟢 New |
 | [`docs/DESKTOP.md`](docs/DESKTOP.md) | The desktop app for Windows and Linux: installing, Add-ons, building the installers | 🟢 New |
@@ -1078,6 +1080,7 @@ When something changes, update the matching section:
 | Template Studio | [TEMPLATE_STUDIO.md](docs/TEMPLATE_STUDIO.md) |
 | teaching, line meanings, suggestions or shared knowledge | [READING_KNOWLEDGE.md](docs/READING_KNOWLEDGE.md) |
 | how a PDF is divided into invoices | [SEVERAL_INVOICES.md](docs/SEVERAL_INVOICES.md) |
+| a package, model or container | `docs/technologies/data.mjs`, then `node docs/technologies/make.mjs` |
 | a doc in `docs/` | the **Guides** menu at the top, and the §5 status column |
 
 The figures in `docs/figures/readme_*.svg` are hand-written SVG (no build step) and open in any editor. Mermaid blocks render natively on GitHub.

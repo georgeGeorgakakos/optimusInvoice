@@ -20,7 +20,7 @@ The Windows installer is not signed yet, so Windows shows "unknown publisher". A
 | Suppliers taught in Template Studio | ✅ | ✅ |
 | Lines and totals are clear, but the number, date or names are not labelled | ⚠️ read, marked "check" | ✅ |
 | Digital invoices with an unclear layout | ❌ the app says why | ✅ |
-| Scanned PDFs | ❌ the app says why | ✅ first page |
+| Scanned PDFs | ❌ the app says why | ✅ up to 6 pages |
 | Template Studio: change a template with a sentence | ❌ | ✅ |
 | ERP products, supplier codes, rules, approvals | ✅ | ✅ |
 
