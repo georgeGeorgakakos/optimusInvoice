@@ -83,7 +83,9 @@ export function CommandPalette({
     { icon: Columns3, label: "Template Studio", path: "/templates" },
     { icon: Brain, label: "Learned rules", path: "/rules" },
     { icon: Database, label: "Knowledge base", path: "/knowledge-base" },
+    { icon: Database, label: "Ask your invoices", path: "/ask" },
     { icon: Database, label: "Accuracy", path: "/accuracy" },
+    { icon: Database, label: "Test bench", path: "/test-bench" },
     { icon: Settings, label: "Configuration", path: "/configuration" },
     { icon: Building2, label: "Corporate details", path: "/settings/client-profile" },
   ];

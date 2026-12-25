@@ -1177,7 +1177,7 @@ export default function InvoiceDetail() {
           )}
 
           {!isProcessing && extractedData?._reliability && data?.invoice && (
-              <ReliabilityCard invoiceId={data.invoice.id} lines={data.lineItems ?? []} onChanged={() => { refetch(); actions.refetch(); }} />
+              <ReliabilityCard invoiceId={data.invoice.id} lines={data.lineItems ?? []} />
           )}
 
           {data?.invoice && <PagesCard invoiceId={data.invoice.id} status={data.invoice.status} />}

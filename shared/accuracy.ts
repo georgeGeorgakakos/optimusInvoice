@@ -49,10 +49,12 @@ export function bucketOf(f: Pick<FieldReading, "p" | "checks">): Bucket {
 }
 export const groupOf = (f: Pick<FieldReading, "p" | "checks" | "kind">) => `${f.kind}|${bucketOf(f)}`;
 
-/** One invoice that a person checked. `ok`: the value that was READ was right. */
+export interface LineValue { quantity: number | null; price: number | null; amount: number | null }
+
+/** One invoice that a person checked. `right`: the right value, when the person confirmed or typed it. `ok`: the value that was READ was right. */
 export interface CheckedInvoice {
     invoiceId: number; sampled: boolean; reader: string;
-    fields: { key: string; kind: FieldKind; group: string; p: number; ok: boolean }[];
+    fields: { key: string; kind: FieldKind; group: string; p: number; ok: boolean; right?: string | number | LineValue }[];
     /** Lines on the page that were not read. */
     missing: number;
 }

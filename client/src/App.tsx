@@ -22,6 +22,9 @@ import ProcessingQueue from "./pages/ProcessingQueue";
 import TemplateStudio from "./pages/TemplateStudio";
 import Locations from "./pages/Locations";
 import Addons from "./pages/Addons";
+import Ask from "./pages/Ask";
+import CheckInvoice from "./pages/CheckInvoice";
+import TestBench from "./pages/TestBench";
 import Accuracy from "./pages/Accuracy";
 
 function Router() {
@@ -32,11 +35,14 @@ function Router() {
             <Route path={"/invoices"} component={InvoiceList} />
             <Route path="/queue" component={ProcessingQueue} />
             <Route path={"/invoices/upload"} component={InvoiceUpload} />
+            <Route path={"/invoices/:id/check"} component={CheckInvoice} />
             <Route path={"/invoices/:id"} component={InvoiceDetail} />
             <Route path={"/templates"} component={TemplateStudio} />
             <Route path={"/locations"} component={Locations} />
             <Route path={"/rules"} component={RuleLearning} />
             <Route path={"/knowledge-base"} component={KnowledgeBase} />
+            <Route path={"/test-bench"} component={TestBench} />
+            <Route path={"/ask"} component={Ask} />
             <Route path={"/accuracy"} component={Accuracy} />
             <Route path={"/configuration"} component={Configuration} />
             <Route path={"/approvals"} component={Approvals} />

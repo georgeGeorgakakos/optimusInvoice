@@ -102,7 +102,7 @@ If a value is marked as unclear by the page layout reader, it starts at 60% at m
 
 Some steps have small scores of their own, such as 80 + 10. They choose between two readings, or decide whether a second engine tries. They are not part of the percentage.
 
-**Models of the same type share one starting chance**, and your checks correct them together. The app doesn't yet learn or show the accuracy of each model separately.
+**Models of the same type share one starting chance**, and your checks correct them together. To measure each model separately, use the [Test bench](TEST_BENCH.md).
 
 ## What was added on top of the models
 
@@ -205,7 +205,7 @@ If it were the customer's number, the last three steps would give 40, then 40 ×
 
 ## It learns from your checks
 
-Open an invoice, choose **Check the values**, compare each value with the PDF and choose **Right** or **Wrong**. For a wrong value you can type the right one, and the invoice is corrected.
+Open an invoice and choose **Check side by side**. Each value is marked on the page, and you say whether it was read right. For a wrong value you can type the right one, and the invoice is corrected. See [Check side by side](CHECK_SIDE_BY_SIDE.md).
 
 Values are counted in groups: the kind of value, and how strong its evidence was.
 
@@ -306,6 +306,7 @@ In the middle, the calculation is too careful. Your checks correct that.
 | `accuracy.` | What it does |
 |---|---|
 | `invoice` | Values, evidence and chance of one invoice |
+| `pages` | The pages as pictures, and the place of each value |
 | `check` | Saves a check, and corrects the invoice |
 | `draw` | An unchecked invoice, chosen by lot |
 | `overview` | Everything on the Accuracy page |

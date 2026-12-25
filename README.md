@@ -38,6 +38,10 @@ PDF in → OCR / vision models → validated invoice JSON → product matching w
 | Teach it a foreign date, a number format or what a line means, and share that with other locations | [Reading knowledge](docs/READING_KNOWLEDGE.md) |
 | Upload one PDF with several invoices | [Several invoices in one PDF](docs/SEVERAL_INVOICES.md) |
 | Understand accuracy, chance and model confidence, and what the app adds on top of the models | [Accuracy](docs/ACCURACY.md) |
+| Check an invoice beside its PDF, with the keyboard | [Check side by side](docs/CHECK_SIDE_BY_SIDE.md) |
+| Find out which model is best for my invoices | [Test bench](docs/TEST_BENCH.md) |
+| Ask a question about my invoices | [Ask your invoices](docs/ASK_YOUR_INVOICES.md) |
+| Know where the answers come from, and whether RAG or embeddings are used | [Data](docs/ASK_YOUR_INVOICES.md#where-the-data-comes-from) · [RAG and embeddings](docs/ASK_YOUR_INVOICES.md#is-rag-used-are-embeddings-used) |
 | Install it on Windows or Linux without Docker | [Desktop app](docs/DESKTOP.md) |
 | Create the installation file for Windows or Linux | [Installer](installer/README.md) |
 | Run it with Docker | [Deployment](#15-deployment) |
@@ -385,6 +389,10 @@ timeline
 | **Reading knowledge** | – | Teach dates, numbers, suppliers and line meanings. Suggestions of a model. Shared between locations. See the [guide](docs/READING_KNOWLEDGE.md) |
 | **Several invoices in one PDF** | – | Finds where each invoice starts, with one or more pages. Proves the header with the myDATA UID. See the [guide](docs/SEVERAL_INVOICES.md) |
 | **Accuracy** | "90%" was 80 + 10 points because lines were found | Calculated per value from the evidence, corrected by checked invoices, measured on the **Accuracy** page. See the [guide](docs/ACCURACY.md) |
+| **Withholding tax** | Payable + withheld tax could be taken for net + 25% VAT, and the invoice went to the slow model | Read by its label. Invoices from AADE's timologio with 20% withholding need no model |
+| **Test bench** | – | Every engine reads the same checked invoices: real time, accuracy and a table for a paper. See the [guide](docs/TEST_BENCH.md) |
+| **Check side by side** | Values in a list, the PDF in another window | Each value is marked on the page. Lines can be corrected. See the [guide](docs/CHECK_SIDE_BY_SIDE.md) |
+| **Ask your invoices** | – | Questions in Greek and English, calculated by the app. See the [guide](docs/ASK_YOUR_INVOICES.md) |
 | **E-invoices** | The picture was read | The data inside ZUGFeRD, Factur-X and UBL PDFs is used, with no model |
 | **Qwen3.5 and Qwen3-VL answers** | Free text | A fixed form (`VISION_SCHEMA=0` turns it off) |
 | **Centred descriptions, discounts in €, empty columns** | Table not recognised | Read correctly, including the timologio form |
@@ -439,6 +447,9 @@ flowchart LR
 | [`docs/READING_KNOWLEDGE.md`](docs/READING_KNOWLEDGE.md) | What people teach the app: formats, suppliers, line meanings, model suggestions, sharing, API | 🟢 New |
 | [`docs/SEVERAL_INVOICES.md`](docs/SEVERAL_INVOICES.md) | One PDF with several invoices: signs, rules, UID proof, joining and splitting | 🟢 New |
 | [`docs/ACCURACY.md`](docs/ACCURACY.md) | How likely each value is right: method, checks, papers, measuring, e-invoices, API | 🟢 New |
+| [`docs/CHECK_SIDE_BY_SIDE.md`](docs/CHECK_SIDE_BY_SIDE.md) | Checking values beside the PDF: keys, places, what a check is used for | 🟢 New |
+| [`docs/TEST_BENCH.md`](docs/TEST_BENCH.md) | Comparing the engines: how to run, how it is measured, export, limits | 🟢 New |
+| [`docs/ASK_YOUR_INVOICES.md`](docs/ASK_YOUR_INVOICES.md) | Questions about invoices: what works, how it is calculated | 🟢 New |
 | [`docs/TECHNOLOGIES.md`](docs/TECHNOLOGIES.md) | Every framework, library, AI model and outside service: version, licence, where it is used, what leaves the computer. Interactive page: `docs/technologies/index.html` | 🟢 New |
 | [`installer/README.md`](installer/README.md) | One script that makes the Windows or Linux installation file, with licence, author and research | 🟢 New |
 | [`docs/SAVINGS_AND_ROI.md`](docs/SAVINGS_AND_ROI.md) | How the Dashboard estimates time and cost saved, what it leaves out, and how to calculate a real ROI | 🟢 New |
@@ -741,6 +752,9 @@ Each deployment serves **one receiving client** (the operator, e.g. METRO or Fer
 | `/extractions` | Extractions | Browse / view / delete archived JSON by date and client |
 | `/knowledge-base` | Knowledge Base | What each supplier calls your products, rules, suppliers, Excel export and import |
 | `/accuracy` | Accuracy | Measured accuracy with its margin, where the mistakes are, random checks ([guide](docs/ACCURACY.md)) |
+| `/invoices/:id/check` | Check side by side | The PDF and the values, with the keyboard ([guide](docs/CHECK_SIDE_BY_SIDE.md)) |
+| `/test-bench` | Test bench | Compare the engines on checked invoices ([guide](docs/TEST_BENCH.md)) |
+| `/ask` | Ask your invoices | Questions in Greek and English ([guide](docs/ASK_YOUR_INVOICES.md)) |
 | `/rules` | Learned Rules | Learned rules with their examples, on / off, delete, add and try a rule |
 | `/addons` | Add-ons | Models for the desktop app: download, pause, delete, add from a file |
 | `/erp-model` | ERP Products | Product list with edit, import and export; waiting lines; matching settings |
@@ -767,7 +781,9 @@ All endpoints are tRPC procedures under `/api/trpc`. Types flow end-to-end, so T
 | `products` | `search`, `match`, `confirmMatch` |
 | `rules` | `list`, `tryOut`, `add`, `setStatus` |
 | `knowledgeBase` | `mappings`, `addMapping`, `updateMapping`, `deleteMapping`, `importMappings`, `suppliers`, `stats` |
-| `accuracy` | `invoice`, `check`, `draw`, `overview` |
+| `accuracy` | `invoice`, `pages`, `check`, `draw`, `overview` |
+| `bench` | `overview`, `run`, `invoice`, `create`, `pause`, `resume`, `stop`, `remove`, `useEngine` |
+| `ask` | `question` |
 | `addons` | `info`, `list`, `download`, `pause`, `remove`, `importFile` (desktop app) |
 | `erpModel` | `list`, `all`, `categories`, `stats`, `add`, `update`, `bulkUpdate`, `remove`, `planImport`, `import`, `addDefault`, `removeDefault`, `waiting`, `matchWaiting`, `settings` |
 | `softone` | `testConnection`, `getProducts`, `findProduct`, `getSuppliers`, `findSupplier`, `createInvoice` |
@@ -781,12 +797,12 @@ All endpoints are tRPC procedures under `/api/trpc`. Types flow end-to-end, so T
 
 </details>
 
-**VLM service HTTP (`vlm-service :8100`)**: `GET /health`, `POST /extract-pdf` (multipart: `file`, `engine`, `extract_invoice`, `use_native_text`, `layout_templates`), `POST /layout/inspect`, `/layout/read`, `/layout/try`, `/layout/assist`, `POST /ocr`, `POST /ocr/pipeline`, `POST /chat/vision`, `POST /convert/pdf[/upload]`, `GET /models`, `POST /preload/{engine}`.
+**VLM service HTTP (`vlm-service :8100`)**: `GET /health`, `POST /extract-pdf` (multipart: `file`, `engine`, `extract_invoice`, `use_native_text`, `layout_templates`), `POST /layout/inspect`, `/layout/read`, `/layout/try`, `/layout/assist`, `/layout/locate`, `/layout/question`, `POST /ocr`, `POST /ocr/pipeline`, `POST /chat/vision`, `POST /convert/pdf[/upload]`, `GET /models`, `POST /preload/{engine}`.
 **Sidecars** expose `GET /health` and `POST /extract-pdf`. The llama-server sidecars expose the OpenAI-compatible `/v1/chat/completions`.
 
 ### Data model
 
-Tables (Drizzle, `drizzle/schema.ts`; created in OptimusDB as `oi_<table>`): `users`, `invoices` (now also the queue: `status`, `engine`, `progress`, `retryCount`, `queuedAt`…, and `approvedAt`, `approvedBy`, `sharedAt`, `shareError`), `invoiceLineItems`, `suppliers`, `products`, `productMappings`, `transformationRules`, `configuration` (`settingsJson`), `notifications`, `approvals`, `supplierTemplates`, `readingKnowledge`, `accuracyChecks`. The full column reference is in [Technical doc §8](docs/OptimusInvoice_TechnicalDoc.md#6-database-schema). On OptimusDB the app creates and extends the tables itself on startup (`server/optimusdb/schemaBootstrap.ts`); `Dockerfile.app` runs `pnpm db:push` only for the legacy MySQL backend.
+Tables (Drizzle, `drizzle/schema.ts`; created in OptimusDB as `oi_<table>`): `users`, `invoices` (now also the queue: `status`, `engine`, `progress`, `retryCount`, `queuedAt`…, and `approvedAt`, `approvedBy`, `sharedAt`, `shareError`), `invoiceLineItems`, `suppliers`, `products`, `productMappings`, `transformationRules`, `configuration` (`settingsJson`), `notifications`, `approvals`, `supplierTemplates`, `readingKnowledge`, `accuracyChecks`, `benchRuns`, `benchReadings`. The full column reference is in [Technical doc §8](docs/OptimusInvoice_TechnicalDoc.md#6-database-schema). On OptimusDB the app creates and extends the tables itself on startup (`server/optimusdb/schemaBootstrap.ts`); `Dockerfile.app` runs `pnpm db:push` only for the legacy MySQL backend.
 
 ---
 
@@ -932,6 +948,7 @@ Run **Create installer** in WebStorm, or `node installer/create-installer.mjs`, 
 | `VLM_ENGINE` | `auto` | Default engine (the user's saved Configuration wins) |
 | `VLM_TIMEOUT` | `600000` | ms per `/extract-pdf` call |
 | `VLM_READY_TIMEOUT_MS` / `VLM_READY_POLL_MS` | `8000` / `4000` | Readiness pre-check budget |
+| `BENCH_IDLE_MS` | `5000` | How often the Test bench looks for work |
 | `WORKER_CONCURRENCY` | `1` | Parallel claim loops (raise only with a GPU) |
 | `WORKER_IDLE_MS` | `2000` | Poll interval when the queue is empty |
 | `WORKER_MAX_RETRIES` | `3` | Then → `failed` |
@@ -1088,6 +1105,8 @@ When something changes, update the matching section:
 | teaching, line meanings, suggestions or shared knowledge | [READING_KNOWLEDGE.md](docs/READING_KNOWLEDGE.md) |
 | how a PDF is divided into invoices | [SEVERAL_INVOICES.md](docs/SEVERAL_INVOICES.md) |
 | a check, its strength or how accuracy is measured | [ACCURACY.md](docs/ACCURACY.md) |
+| an engine, or how engines are compared | [TEST_BENCH.md](docs/TEST_BENCH.md), `BENCH_ENGINES` in `shared/bench.ts` |
+| the questions that are understood | [ASK_YOUR_INVOICES.md](docs/ASK_YOUR_INVOICES.md) |
 | a package, model or container | `docs/technologies/data.mjs`, then `node docs/technologies/make.mjs` |
 | a doc in `docs/` | the **Guides** menu at the top, and the §5 status column |
 

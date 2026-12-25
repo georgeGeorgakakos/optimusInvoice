@@ -319,6 +319,45 @@ async function isVlmAvailable(): Promise<boolean> {
 let problem: string | null = null;
 
 /**
+ * Sends a form to the extraction service and waits for the whole answer. The service says
+ * nothing while a model works, so only a deadline for the whole call makes sense: the limits
+ * inside fetch() would end it after five minutes.
+ */
+export function postForm(form: InstanceType<typeof FormDataNode>, timeout: number, signal?: AbortSignal): Promise<string> {
+  const url = new URL(`${VLM_SERVICE_URL}/extract-pdf`);
+  return new Promise<string>((resolve, reject) => {
+    let settled = false;
+    const done = (fn: () => void) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      signal?.removeEventListener("abort", onStop);
+      fn();
+    };
+    const deadline = setTimeout(() => {
+      req.destroy();
+      done(() => reject(new Error(`Request timed out after ${timeout}ms`)));
+    }, timeout);
+    const onStop = () => {
+      req.destroy();                      // the service sees this and stops its model
+      done(() => reject(new StoppedError()));
+    };
+    const req = http.request({
+      hostname: url.hostname, port: parseInt(url.port || "8100"), path: url.pathname, method: "POST", headers: form.getHeaders(),
+    }, res => {
+      const chunks: Buffer[] = [];
+      res.on("data", chunk => chunks.push(chunk));
+      res.on("end", () => done(() => resolve(Buffer.concat(chunks).toString("utf-8"))));
+      res.on("error", err => done(() => reject(err)));
+    });
+    req.on("error", err => done(() => reject(err)));
+    if (signal?.aborted) return onStop();
+    signal?.addEventListener("abort", onStop, { once: true });
+    form.pipe(req);
+  });
+}
+
+/**
  * Call VLM service to get OCR text from ALL pages of a PDF.
  *
  * New service (port 8300) exposes /extract-pdf which:
@@ -394,52 +433,7 @@ async function getVlmOcrText(
     // data flows for N ms). For Qwen2.5-VL this is wrong — the server is silent
     // for the entire ~600s inference then sends the full response in one shot.
     // We use a wall-clock deadline via setTimeout instead.
-    const serviceUrl = new URL(`${VLM_SERVICE_URL}/extract-pdf`);
-    const resBody = await new Promise<string>((resolve, reject) => {
-      let settled = false;
-      const done = (fn: () => void) => { if (!settled) { settled = true; fn(); } };
-
-      // Wall-clock deadline — fires if the entire request+response cycle
-      // hasn't completed within baseTimeout ms (e.g. 30 min for qwen_vl_local)
-      const deadline = setTimeout(() => {
-        req.destroy();
-        done(() => reject(new Error(`Request timed out after ${baseTimeout}ms`)));
-      }, baseTimeout);
-
-      const signal = stopSignal();
-      const onStop = () => {
-        clearTimeout(deadline);
-        req.destroy();                      // the service sees this and stops its model
-        done(() => reject(new StoppedError()));
-      };
-
-      const req = http.request({
-        hostname: serviceUrl.hostname,
-        port: parseInt(serviceUrl.port || "8100"),
-        path: serviceUrl.pathname,
-        method: "POST",
-        headers: form.getHeaders(),
-        // No socket-level timeout here — that would fire during silent inference
-      }, (res) => {
-        const chunks: Buffer[] = [];
-        res.on("data", (chunk) => chunks.push(chunk));
-        res.on("end", () => {
-          clearTimeout(deadline);
-          done(() => resolve(Buffer.concat(chunks).toString("utf-8")));
-        });
-        res.on("error", (err) => {
-          clearTimeout(deadline);
-          done(() => reject(err));
-        });
-      });
-      req.on("error", (err) => {
-        clearTimeout(deadline);
-        done(() => reject(err));
-      });
-      if (signal?.aborted) return onStop();
-      signal?.addEventListener("abort", onStop, { once: true });
-      form.pipe(req);
-    });
+    const resBody = await postForm(form, baseTimeout, stopSignal());
 
     const res = { ok: true, status: 200, json: async () => JSON.parse(resBody) };
     if (!res.ok) {

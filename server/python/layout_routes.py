@@ -70,6 +70,16 @@ class SuggestRequest(Request_):
     key: str
 
 
+class LocateRequest(Request_):
+    values: List[Dict[str, Any]] = Field(max_length=1100)
+
+
+class QuestionRequest(BaseModel):
+    question: str = Field(min_length=3, max_length=500)
+    today: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    suppliers: List[str] = Field(default_factory=list, max_length=60)
+
+
 class JobRequest(BaseModel):
     key: str
 
@@ -228,6 +238,31 @@ def assist(req: AssistRequest) -> Dict[str, Any]:
         except RuntimeError as exc:
             raise HTTPException(503, str(exc))
     return {**result, "seconds": round(time.perf_counter() - t0, 1)}
+
+
+# ── Checking side by side ─────────────────────────────────────────────────────
+@router.post("/locate")
+def locate(req: LocateRequest) -> Dict[str, Any]:
+    """The pages as pictures, and the place of each value on them."""
+    import locate as lo
+    t0 = time.perf_counter()
+    with _ready(req) as (data, pdf, _rules):
+        found = lo.locate(data, pdf, req.values)
+        pages = [{"image": _image(data, n + 1), "width": float(p.width), "height": float(p.height)} for n, p in enumerate(pdf.pages[:lo.MAX_PAGES])]
+        return {**found, "pages": pages, "total_pages": len(pdf.pages), "seconds": round(time.perf_counter() - t0, 2)}
+
+
+# ── Questions about invoices ──────────────────────────────────────────────────
+@router.post("/question")
+def question(req: QuestionRequest) -> Dict[str, Any]:
+    """The plan for a question that the app's own rules do not understand."""
+    import invoice_question
+    from semantic_extractor import get_extractor
+    t0 = time.perf_counter()
+    try:
+        return {"plan": invoice_question.plan(req.question, req.today, req.suppliers, get_extractor().ask), "seconds": round(time.perf_counter() - t0, 1)}
+    except RuntimeError as exc:
+        raise HTTPException(503, str(exc))
 
 
 # ── Several invoices in one PDF ───────────────────────────────────────────────

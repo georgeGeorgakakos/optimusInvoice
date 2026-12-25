@@ -555,6 +555,27 @@ def _company_name(page, field: Optional[Dict[str, Any]]) -> Optional[str]:
     return " ".join(words[:end]).strip(" ,-·") or None
 
 
+def _whole_name(page, field: Optional[Dict[str, Any]], name: Optional[str]) -> Optional[str]:
+    """A long name goes on under its first line: beside the label "Επωνυμία:", until the row of the next label."""
+    if not field or not name or (field.get("label") or {}).get("side") != "left" or _label_score(field["label"]["text"], NAME_LABELS) < 0.5:
+        return name
+    box, blocks = _box(field, page), page_blocks(page)
+    lines = [b for b in blocks if b["y0"] <= (box["y0"] + box["y1"]) / 2 <= b["y1"] and b["x0"] - 2 <= box["x0"] + 2 <= b["x1"]][:1]
+    if not lines or gc._norm(lines[0]["text"]) != gc._norm(name):
+        return name
+    for b in blocks:
+        last = lines[-1]
+        if b["y0"] <= last["y0"] + 1 or abs(b["x0"] - last["x0"]) > 4:
+            continue
+        beside = any(o["row"] == b["row"] and o["x1"] < b["x0"] for o in blocks)
+        if beside:                      # the next label: the name ended before it
+            return " ".join(l["text"] for l in lines)
+        if b["y0"] - last["y0"] > 2 * (last["y1"] - last["y0"]) or re.search(r"\d|:", b["text"]) or len(lines) == 4:
+            break
+        lines.append(b)
+    return name                         # nothing says where the name ends
+
+
 def _unclear(fields: List[Dict[str, Any]]) -> List[str]:
     """Arithmetic proves the amounts, but not the number, the date or the parties.
     Without a clerk's template these need their usual printed label beside them.
@@ -582,6 +603,13 @@ def _label_in_line(fields: List[Dict[str, Any]], doc: Dict[str, Any], vat: Any) 
 def _header(page, template: Dict[str, Any], doc: Dict[str, Any], invoice: Dict[str, Any]) -> List[str]:
     """Completes the supplier's name, and returns the header fields that are not certain."""
     _label_in_line(template["fields"], doc, invoice["supplierVat"])
+    placed = {f["key"]: f for f in template["fields"]}
+    whole = _whole_name(page, placed.get("customer_name"), invoice["client"])
+    if whole:
+        invoice["client"] = invoice["recipient"]["name"] = whole
+    whole = _whole_name(page, placed.get("supplier_name"), invoice["supplier"])
+    if whole:
+        invoice["supplier"] = invoice["issuer"]["name"] = whole
     unclear = _unclear(template["fields"])
     if "supplier_name" in unclear:
         company = _company_name(page, next((f for f in template["fields"] if f["key"] == "supplier_vat"), None))
@@ -908,15 +936,23 @@ def suggest_fields(pdf, layout: Dict[str, Any], known: Optional[Dict[str, Any]] 
         s = _label_score(l["text"], labels(key)) if l else 0.0
         return s + (0.7 if _same("money", parse_value("money", v[0]), known.get(key)) else 0)
 
+    def is_a(key, v):       # printed under its own label, so it is nothing else
+        l = label(v)
+        s = _label_score(l["text"], labels(key)) if l else 0.0
+        return s >= 0.5 and s > max(_label_score(l["text"], labels(k)) for k in ("net_total", "vat_total", "grand_total"))
+
+    # 20% withholding tax looks like 25% VAT: 1.209,60 payable + 302,40 withheld = 1.512,00.
+    held = [v for _, v in money if is_a("withholding", v)]
+    paid = [v for _, v in money if is_a("payable", v)]
     best, score = None, 0.0
     for a, va in money:
-        if a <= 0:
+        if a <= 0 or any(va is v for v in held + paid):
             continue
         for b, vb in money:
-            if vb is va or b < 0 or not any(abs(a * r / 100 - b) <= max(0.02, a * 0.0005) for r in VAT_RATES):
+            if vb is va or b < 0 or any(vb is v for v in held + paid) or not any(abs(a * r / 100 - b) <= max(0.02, a * 0.0005) for r in VAT_RATES):
                 continue
             for c, vc in money:
-                if vc is va or vc is vb or abs(a + b - c) > 0.02:
+                if vc is va or vc is vb or any(vc is v for v in held) or abs(a + b - c) > 0.02:
                     continue
                 s = 0.5 + (2 if target and min(abs(a - target), abs(c - target)) <= 0.02 else 0)
                 s += fit("net_total", va) + fit("vat_total", vb) + fit("grand_total", vc)

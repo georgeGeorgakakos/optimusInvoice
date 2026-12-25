@@ -10,6 +10,7 @@ import { serveStatic, setupVite } from "./vite";
 // Background processing-queue worker. Started after the HTTP server is listening
 // (see end of startServer). Decouples invoice extraction from the request
 // lifecycle so work survives browser-close / navigation and batch is possible.
+import { startBenchRunner } from "../benchDb";
 import { startQueueWorker } from "../queueWorker";
 import { startLocationSync } from "../sharedInvoices";
 import { isDesktop } from "../desktop/addons";
@@ -94,6 +95,9 @@ async function startServer() {
     startQueueWorker().catch(err =>
         console.error("[QueueWorker] failed to start:", err)
     );
+
+    // Test bench: reads checked invoices with every engine while the queue is empty.
+    startBenchRunner();
 
     // Shares approved invoices with other locations (only when SITE_ID is set).
     startLocationSync();

@@ -347,4 +347,35 @@ export const accuracyChecks = mysqlTable("accuracyChecks", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
+/** One run of the Test bench: the same checked invoices, read by every chosen engine (server/benchDb.ts). */
+export const benchRuns = mysqlTable("benchRuns", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  state: varchar("state", { length: 16 }).default("waiting").notNull(), // waiting | running | paused | done | stopped
+  enginesJson: text("enginesJson").notNull(),   // JSON [engine id]
+  truthJson: text("truthJson").notNull(),       // JSON { invoice id: Truth }, as it was when the run was created
+  rounds: int("rounds").default(1).notNull(),
+  startsAt: timestamp("startsAt").defaultNow().notNull(),
+  machineJson: text("machineJson"),             // JSON { cpu, cores, memoryGb, system }
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  finishedAt: timestamp("finishedAt"),
+});
+
+export const benchReadings = mysqlTable("benchReadings", {
+  id: int("id").autoincrement().primaryKey(),
+  runId: int("runId").notNull(),
+  invoiceId: int("invoiceId").notNull(),
+  engine: varchar("engine", { length: 40 }).notNull(),
+  round: int("round").notNull(),                // 0 = the first reading of an engine, which is not counted
+  seconds: varchar("seconds", { length: 16 }).notNull(),
+  available: int("available").default(1).notNull(), // 0 = another engine or nobody answered
+  answerJson: text("answerJson"),               // JSON { values, lines }. Null: no answer
+  problem: text("problem"),
+  memoryMb: int("memoryMb"),                    // highest use of the whole PC during the reading
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+export type BenchRun = typeof benchRuns.$inferSelect;
+export type BenchReading = typeof benchReadings.$inferSelect;
+
 export type ReadingKnowledge = typeof readingKnowledge.$inferSelect;

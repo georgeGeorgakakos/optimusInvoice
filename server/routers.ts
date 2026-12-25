@@ -6,6 +6,8 @@ import { publicProcedure, protectedProcedure, router } from "./_core/trpc";
 import { clientProfileRouter } from "./clientProfileRouter";
 import { vlmRouter } from "./vlmRouter";
 import { accuracyRouter } from "./accuracyRouter";
+import { askRouter } from "./askRouter";
+import { benchRouter } from "./benchRouter";
 import { knowledgeRouter } from "./knowledgeRouter";
 import { layoutTemplateRouter } from "./layoutTemplateRouter";
 import {
@@ -42,6 +44,8 @@ export const appRouter = router({
     layoutTemplates: layoutTemplateRouter,
     readingKnowledge: knowledgeRouter,
     accuracy: accuracyRouter,
+    ask: askRouter,
+    bench: benchRouter,
     locations: locationsRouter,
 
     // ─── Extractions: list, view, delete, manually re-export the JSON dumps ──

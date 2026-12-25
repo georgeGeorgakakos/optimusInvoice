@@ -17,7 +17,7 @@ export default function Accuracy() {
     const [, go] = useLocation();
     const { data, isLoading, error } = trpc.accuracy.overview.useQuery();
     const draw = trpc.accuracy.draw.useMutation({
-        onSuccess: r => { r.invoiceId ? go(`/invoices/${r.invoiceId}?check=random`) : toast.info("Every invoice is checked already"); }, onError: e => { toast.error(e.message); },
+        onSuccess: r => { r.invoiceId ? go(`/invoices/${r.invoiceId}/check?random=1`) : toast.info("Every invoice is checked already"); }, onError: e => { toast.error(e.message); },
     });
     if (isLoading) return <DashboardLayout><p className="flex items-center gap-2 p-6 text-sm"><Loader2 className="h-4 w-4 animate-spin" /> Loading</p></DashboardLayout>;
     if (error || !data) return <DashboardLayout><p className="p-6 text-sm text-red-700">{error?.message}</p></DashboardLayout>;

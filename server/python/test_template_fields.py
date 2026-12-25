@@ -42,7 +42,11 @@ def form(lines=LINES, number="62", day="30/11/2026", rate=24, held=0.2, vat=SUPP
         put(x, 192, a), put(x, 215, b)
     put(29, 249, "Στοιχεία Πελάτη")
     put(33, 272, "Α.Φ.Μ.:"), put(106, 272, CLIENT)
-    put(33, 295, "Επωνυμία:"), put(106, 295, customer)
+    put(33, 295, "Επωνυμία:")
+    for i, part in enumerate(customer.split("\n")):
+        put(106, 295 + 10 * i, part)
+    if "\n" in customer:
+        put(33, 330, "Διεύθυνση:"), put(106, 330, "ΠΑΤΗΣΙΩΝ 42 - ΑΘΗΝΑ 10682")
     cols = (38, 73, 140, 206, 248, 291, 342, 393, 440, 481, 533)
     for x, h in zip(cols, ("A/A", "Κωδ.", "Περιγραφή", "Ποσότ.", "Μ.Μ.", "Τιμή (€)", "Έκπτ. (€)",
                            "Αξία (€)", "ΦΠΑ %", "ΦΠΑ (€)", "Τελ. Αξία")):
@@ -381,3 +385,18 @@ def test_a_missing_vat_total_is_not_guessed():
         t = lt.suggest_layout(pdf.pages[0])
         t["fields"] = [f for f in tf.capture_fields(pdf, {**t, "fields": tf.suggest_fields(pdf, t)}) if f["key"] != "vat_total"]
         assert any("VAT total" in m for m in tf.read_document(pdf, t)["missing"])
+
+
+@pytest.mark.parametrize("rate, held", [(0, 0.2), (24, 0.2), (0, 0.03), (0, 0.04), (0, 0.08), (0, 0)])
+def test_withholding_tax_is_not_taken_for_vat(rate, held):
+    """1.209,60 payable + 302,40 withheld = 1.512,00 looks like a net total with 25% VAT."""
+    data, lines, net, vat, total = form([("-", ["ΣΥΜΜΕΤΟΧΗ ΣΕ", "ΕΡΕΥΝΗΤΙΚΟ", "ΠΡΟΓΡΑΜΜΑ"], 1, 1512.0, 0.0)], rate=rate, held=held,
+                                        customer="ΕΡΕΥΝΗΤΙΚΟ ΠΑΝΕΠΙΣΤΗΜΙΑΚΟ\nΙΝΣΤΙΤΟΥΤΟ ΣΥΣΤΗΜΑΤΩΝ")
+    got = tf.read_auto(data)
+    assert got and got["complete"], got
+    inv = got["invoice"]
+    assert (inv["subtotal"], inv["vatAmount"], inv["total"]) == (net, vat, total)
+    if held:
+        assert (inv["withholdingTax"], inv["payableAmount"]) == (round(1512 * held, 2), round(total - 1512 * held, 2))
+    assert inv["client"] == "ΕΡΕΥΝΗΤΙΚΟ ΠΑΝΕΠΙΣΤΗΜΙΑΚΟ ΙΝΣΤΙΤΟΥΤΟ ΣΥΣΤΗΜΑΤΩΝ"
+    assert inv["lineItems"][0]["supplierCode"] == ""         # "-" is no code

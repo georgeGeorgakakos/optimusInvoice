@@ -42,7 +42,7 @@ const PARTS = {
 // The Python files that the reading service really uses.
 const READER = [
     "vlm_service", "llama_http", "semantic_extractor", "qwen35_engine", "vision_postprocess", "vision_validator", "vlm_invoice_parser",
-    "template_fields", "layout_template", "layout_routes", "layout_suggest", "page_splitter", "einvoice", "vision_answer", "reliability", "reading_knowledge", "geometric_columns", "client_profile", "mydata_fields", "dispatch_fields",
+    "template_fields", "layout_template", "layout_routes", "layout_suggest", "page_splitter", "einvoice", "vision_answer", "reliability", "locate", "invoice_question", "reading_knowledge", "geometric_columns", "client_profile", "mydata_fields", "dispatch_fields",
     "arithmetic_validator", "supplier_layout_profiles", "ensemble_extractor", "invoice_extractor_advanced", "document_classifier",
     "credit_note_extractor", "cmr_extractor", "dispatch_extractor", "ocr_helper",
 ];

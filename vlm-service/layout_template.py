@@ -313,7 +313,7 @@ def _read_page(page, template: Dict[str, Any], first_page: bool):
             parts = [o["cells"]["description"] for o in body
                      if (o is b or o.get("owner") is b) and o["cells"].get("description")]
         items.append({
-            "supplierCode": cells.get("code", ""),
+            "supplierCode": cells.get("code", "") if re.search(r"[^\W_]", cells.get("code", "")) else "",     # "-" is no code
             "description": " ".join(parts).strip(),
             "quantity": best[0] if best else (b["q"] or [None])[0],
             "unit": cells.get("unit") or None,

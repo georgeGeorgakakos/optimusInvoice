@@ -821,6 +821,7 @@ async def extract_pdf(
         use_native_text:  str        = Form("0"),  # "1" = try pdfplumber first for digital PDFs
         layout_templates: str        = Form(""),   # JSON list of active supplier templates (Template Studio)
         knowledge:        str        = Form(""),   # JSON list: what people taught the app (reading_knowledge.py)
+        bench:            str        = Form(""),   # Test bench: app | layout | text | raw (see _bench)
 ):
     """
     Primary endpoint called by python-integration.ts.
@@ -838,6 +839,7 @@ async def extract_pdf(
         # Cancelling also closes the connections to the other engine containers, which
         # then stop in the same way.
         work = asyncio.create_task(
+            _bench(file, engine, bench, layout_templates, knowledge) if bench else
             _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_text, layout_templates, knowledge))
         while not (await asyncio.wait({work}, timeout=0.5))[0]:
             if await request.is_disconnected():
@@ -955,8 +957,8 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
                   "elapsed_seconds": seconds, "total_pages": None, "error": None, "invoice": inside["invoice"]}
     else:
         result = await _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_native_text, layout_templates, knowledge)
-    inv = result.get("invoice")
-    if isinstance(inv, dict):
+    inv = result.get("invoice") or result.get("structured")       # vision engines answer with "structured"
+    if isinstance(inv, dict) and inv:
         try:
             surety = inv.pop("_surety", None)
             before = reliability.values(inv)
@@ -980,7 +982,60 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
     return result
 
 
-async def _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_native_text, layout_templates="", knowledge=""):
+# What an engine calls itself in the answer. Another name means that a different one stepped in.
+ANSWERS_AS = {"surya": "surya", "mineru": "mineru", "paddle_ocr": "paddle_ocr", "qwen35_local": "qwen35_local", "qwen3vl_local": "qwen3vl_local",
+              "gemma_vl_local": "gemma_vl_local", "qwen_vl_local": "qwen_vl_local"}
+
+
+async def _bench(file, engine: str, mode: str, layout_templates: str, knowledge: str) -> Dict[str, Any]:
+    """
+    One reading for the Test bench, with the time it took. The wait for other invoices is over
+    when this starts, so it does not count.
+
+      app      as the app reads every invoice: templates, knowledge, proofs, model when needed
+      layout   only the page layout, no model
+      text     the PDF's own text and the text model
+      raw      `engine` alone. No template, no taught knowledge, and no correction by the UID
+
+    "available": False means that this engine did not read it: it is not running, or another one
+    stepped in. That is not a mistake of the engine, so it must not count as one.
+    """
+    t0 = time.perf_counter()
+    inv, problem, available, used = None, None, True, engine
+    if mode == "app":
+        result = await _do_extract_pdf(file, "auto", "auto", "1", "0", layout_templates, knowledge)
+        inv, used = result.get("invoice") or result.get("structured"), (result.get("engines_used") or ["none"])[0]
+        problem = result.get("problem") or result.get("error")
+        if isinstance(inv, dict) and inv.get("_extraction_method") in ("regex_fallback", "failed"):
+            available, inv, problem = False, None, "The text model did not answer"
+    else:
+        pdf_bytes = await _in_thread(page_splitter.without_bad_text, await file.read())
+        if mode == "layout":
+            used = "pdf_layout"
+            auto = await _in_thread(read_auto, pdf_bytes)
+            inv = auto["invoice"] if auto and auto["complete"] else None
+            problem = None if inv else "The page alone does not prove the values"
+        elif mode == "text" and len(_extract_native_text(pdf_bytes).strip()) <= 50:
+            problem = "A scan has no text"
+        else:
+            result = await _read_pdf(file, pdf_bytes, "surya" if mode == "text" else engine, "auto", "1", "1", force_ocr=mode == "raw" and engine == "surya")
+            inv, used = result.get("invoice") or result.get("structured"), (result.get("engines_used") or ["none"])[0]
+            problem = result.get("problem") or result.get("error")
+            expected = "pdfplumber" if mode == "text" else ANSWERS_AS.get(engine, engine)
+            if used != expected or isinstance(inv, dict) and inv.get("_extraction_method") in ("regex_fallback", "failed"):
+                available, inv = False, None
+                problem = problem or ("The text model did not answer" if used == expected else f"{used} answered in its place")
+            elif not inv and problem:
+                available = False
+    seconds = round(time.perf_counter() - t0, 2)
+    inv = inv if isinstance(inv, dict) else {}
+    lines = [{k: reliability._num(li.get(n)) for k, n in (("quantity", "quantity"), ("price", "unitPrice"), ("amount", "totalPrice"))}
+             for li in inv.get("lineItems") or [] if isinstance(li, dict)]
+    return {"bench": {"answered": bool(inv), "available": available, "engine": used, "seconds": seconds, "problem": problem if not inv else None,
+                      "values": reliability.values(inv) if inv else {}, "lines": lines}}
+
+
+async def _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_native_text, layout_templates="", knowledge="", force_ocr=False):
     import tempfile, os
     t0        = time.perf_counter()
     b64       = base64.b64encode(pdf_bytes).decode()
@@ -1098,7 +1153,9 @@ async def _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_nati
             if _plumber_text:
                 _plumber_text = _plumber_text.replace("\x00", "")
                 _plumber_text = re.sub(r"[\x01-\x08\x0b\x0c\x0e-\x1f]", "", _plumber_text)
-            if len(_plumber_text.strip()) > 50:
+            if force_ocr:
+                log.info("extract-pdf: Surya reads the picture (Test bench)")
+            elif len(_plumber_text.strip()) > 50:
                 log.info(f"extract-pdf: pdfplumber auto-detected digital PDF — {len(_plumber_text)} chars (skipping Surya OCR)")
                 ocr_text    = _plumber_text
                 used_engine = "pdfplumber"

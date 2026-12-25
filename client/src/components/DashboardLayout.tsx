@@ -29,7 +29,7 @@ import {
   FileText,
   Brain,
   Settings,
-  Target,
+  Target, Gauge, MessageCircleQuestion,
   Database,
   Bell,
   CheckCircle2,
@@ -69,7 +69,9 @@ const menuItems = [
   { icon: Columns3,        label: "Template Studio", path: "/templates" },
   { icon: Brain,           label: "Learned Rules",   path: "/rules" },
   { icon: Database,        label: "Knowledge Base",  path: "/knowledge-base" },
+  { icon: MessageCircleQuestion, label: "Ask your invoices", path: "/ask" },
   { icon: Target,          label: "Accuracy",        path: "/accuracy" },
+  { icon: Gauge,           label: "Test bench",      path: "/test-bench" },
   { icon: Puzzle,          label: "Add-ons",         path: "/addons" },   // desktop app only
   { icon: Settings,        label: "Configuration",   path: "/configuration" },
   { icon: Building2,       label: "Corporate Details",  path: "/settings/client-profile" },

@@ -258,6 +258,7 @@ stateDiagram-v2
 | Templates | `supplierTemplates` |
 | What people taught about formats and words | `readingKnowledge` |
 | Values that a person checked, right or wrong | `accuracyChecks` |
+| Tests of the engines, and each answer | `benchRuns`, `benchReadings` |
 | Suppliers, approvals, notifications, settings | `suppliers`, `approvals`, `notifications`, `configuration` |
 | Approved invoices of all locations | OptimusDB store `oi_shared_invoices` |
 | Knowledge and templates offered to other locations | OptimusDB store `oi_reading_knowledge` |
