@@ -54,6 +54,8 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+import vision_answer
+
 log = logging.getLogger("qwen35_engine")
 
 # ── Config ────────────────────────────────────────────────────────────────────
@@ -351,6 +353,7 @@ def _post_chat(b64_png: str, max_tokens: int) -> str:
         "temperature": QWEN35_TEMP,
         "max_tokens": max_tokens,
         "stream": False,
+        **vision_answer.EXTRA,
     }
     url = f"{QWEN35_SERVICE_URL}/v1/chat/completions"
 
@@ -368,9 +371,12 @@ def _post_chat(b64_png: str, max_tokens: int) -> str:
                      f"(attempt {attempt})")
             _pause(QWEN35_READY_POLL)
             continue
+        if r.status_code in (400, 500) and "response_format" in payload:
+            log.warning("the server does not accept the answer form (%s): asked again without it", r.status_code)
+            payload = vision_answer.plain(payload)
+            continue
         r.raise_for_status()
-        data = r.json()
-        return (data.get("choices") or [{}])[0].get("message", {}).get("content", "") or ""
+        return vision_answer.answer(r.json())
 
 
 def _try_reset_server() -> None:
@@ -459,6 +465,7 @@ def extract_invoice_from_pdf_bytes(
 
     from page_splitter import merge_pages
     structured = merge_pages([_parse_json_output(t) for t in texts])
+    sure = merge_pages([vision_answer.surety(t) for t in texts])
 
     # Shared vision post-processing (number normalization + VAT guard + full
     # validation when reference_text is supplied). Wrapped so it never breaks.
@@ -467,6 +474,9 @@ def extract_invoice_from_pdf_bytes(
         structured = postprocess_vision_invoice(structured, reference_text=reference_text)
     except Exception as _pp_e:
         log.warning(f"[Qwen35] postprocess skipped: {_pp_e}")
+
+    if structured and sure:
+        structured["_surety"] = sure
 
     if structured:
         items = len(structured.get("lineItems") or [])

@@ -42,6 +42,8 @@ from pydantic import BaseModel, Field
 from vlm_invoice_parser import parse_invoice_fields   # regex-based (fallback)
 from semantic_extractor import get_extractor           # LLM-based (primary when Ollama available)
 from vision_validator import validate_vision_extraction  # internal-consistency checks for qwen/gemma
+import einvoice                                        # the data inside ZUGFeRD and Factur-X
+import reliability                                     # how likely each value is right
 import page_splitter                                   # several invoices in one PDF
 from layout_routes import router as layout_router       # Template Studio endpoints (/layout/*)
 from template_fields import ask_header, read_auto, read_direct, supplier_hint   # whole invoices without the long prompt
@@ -926,11 +928,61 @@ def _partly_read(auto: Dict[str, Any], t0: float) -> Dict[str, Any]:
 
 
 async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_text, layout_templates="", knowledge=""):
-    import tempfile, os
-    t0        = time.perf_counter()
+    """Reads the invoice, puts proven values over it, and says how likely each value is right."""
+    t0 = time.perf_counter()
     pdf_bytes = await file.read()
     # Scanning apps can hide a text without Greek under the picture: then it is a scan.
     pdf_bytes = await _in_thread(page_splitter.without_bad_text, pdf_bytes)
+    if extract_invoice.lower() not in ("1", "true", "yes"):
+        return await _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_native_text, layout_templates, knowledge)
+    try:
+        known = json.loads(knowledge) if knowledge else []
+        templates = json.loads(layout_templates) if layout_templates else []
+    except ValueError:
+        known, templates = [], []
+    inside = await _in_thread(einvoice.read, pdf_bytes)
+    page = await _in_thread(page_splitter.header_facts, pdf_bytes, known)
+    facts = page["facts"]
+    if inside:
+        v = reliability.values(inside["invoice"])
+        facts = {"source": "xml", **{k: x for k, x in v.items() if x is not None}}
+    if inside and inside["complete"]:
+        facts["lines"] = True
+        seconds = round(time.perf_counter() - t0, 2)
+        text = page["text"] if len(page["text"].strip()) > 40 else "Invoice " + json.dumps(v, ensure_ascii=False, default=str)
+        result = {"ocr_text": text, "engines_used": ["e_invoice"], "extraction_method": "e_invoice",
+                  "reasoning": f"Read from the {inside['format']} data inside the PDF in {seconds}s. No AI model was needed.",
+                  "elapsed_seconds": seconds, "total_pages": None, "error": None, "invoice": inside["invoice"]}
+    else:
+        result = await _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_native_text, layout_templates, knowledge)
+    inv = result.get("invoice")
+    if isinstance(inv, dict):
+        try:
+            surety = inv.pop("_surety", None)
+            before = reliability.values(inv)
+            changed = reliability.apply_facts(inv, facts)
+            if page["mark"] and not inv.get("mark"):
+                inv["mark"] = page["mark"]
+            vat = reliability.values(inv)["supplier_vat"]
+            familiar = bool(vat) and vat in {t.get("vat") for t in templates} | {x for k in known if not k.get("all") for x in k.get("vats") or []}
+            rel = reliability.assess(inv, page["text"], page["text"], facts, str(result.get("extraction_method") or inv.get("_extraction_method") or "") + " " + str((result.get("engines_used") or [""])[0]),
+                                     page["digital"], familiar, surety)
+            rel["source"] = facts.get("source")
+            rel["corrected"] = [{"key": k, "read": before[k]} for k in changed if before.get(k) is not None]
+            # The XML decides, but a person must know when the page shows another total.
+            if inside and page["digital"] and not reliability._Page(page["text"]).empty and not reliability._Page(page["text"]).has("grand_total", facts.get("grand_total")):
+                rel["differs"] = True
+            inv["_reliability"] = rel
+            inv["confidence"] = round(100 * rel["score"])
+            log.info("[Reliability] %s: %d%% of %d values expected right%s", rel["reader"], inv["confidence"], len(rel["fields"]), f", proven by {facts['source']}" if facts else "")
+        except Exception as exc:
+            log.warning("[Reliability] not calculated: %s", exc)
+    return result
+
+
+async def _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_native_text, layout_templates="", knowledge=""):
+    import tempfile, os
+    t0        = time.perf_counter()
     b64       = base64.b64encode(pdf_bytes).decode()
 
     used_engine = engine if engine != "auto" else "surya"

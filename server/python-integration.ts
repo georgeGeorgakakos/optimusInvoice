@@ -1018,6 +1018,7 @@ export async function classifyAndExtract(
     customer: { name: invoiceFields.client, vatNumber: invoiceFields.clientVat },
     withholdingTax: invoiceFields.withholdingTax ?? null,
     _unsure: invoiceFields._unsure ?? null,
+    _reliability: invoiceFields._reliability ?? null,      // how likely each value is right
     // ── Full issuer / recipient objects from vlm_invoice_parser ──────
     issuer:    invoiceFields.issuer    ?? null,
     recipient: invoiceFields.recipient ?? null,

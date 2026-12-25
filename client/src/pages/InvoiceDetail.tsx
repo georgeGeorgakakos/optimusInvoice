@@ -15,6 +15,7 @@ import { tellChoice } from "@/components/products/WaitingLines";
 import DuplicateNotice, { useDuplicates } from "@/components/DuplicateNotice";
 import { savedClerkName } from "@/lib/clerkName";
 import { ActionCard, StopButton } from "@/components/ActionCard";
+import ReliabilityCard from "@/components/ReliabilityCard";
 import PagesCard from "@/components/PagesCard";
 import { HowItWasRead } from "@/components/ReadingKnowledge";
 import { getProcessingTiming, fmtDuration, durationTone } from "@/lib/processingTime";
@@ -1157,9 +1158,9 @@ export default function InvoiceDetail() {
                     <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${dtLabel.bg} ${dtLabel.color}`}>
                       {dtLabel.label}
                     </span>
-                    {(extractedData.confidence != null || extractedData.classificationConfidence != null) && (
+                    {extractedData.classificationConfidence != null && (
                         <span className="text-[10px] font-mono text-amber-500">
-                          {extractedData.confidence ?? extractedData.classificationConfidence}%
+                          {extractedData.classificationConfidence}%
                         </span>
                     )}
                   </div>
@@ -1173,6 +1174,10 @@ export default function InvoiceDetail() {
           {/* ═══ WHAT IS STILL OPEN ═══ */}
           {!isProcessing && action && !["products", "approve"].includes(action.reason) && (
               <ActionCard action={action} inInvoice onChanged={() => { refetch(); actions.refetch(); }} />
+          )}
+
+          {!isProcessing && extractedData?._reliability && data?.invoice && (
+              <ReliabilityCard invoiceId={data.invoice.id} lines={data.lineItems ?? []} onChanged={() => { refetch(); actions.refetch(); }} />
           )}
 
           {data?.invoice && <PagesCard invoiceId={data.invoice.id} status={data.invoice.status} />}
@@ -2400,7 +2405,7 @@ export default function InvoiceDetail() {
                           ["Tables",      extractedData._tablesFound != null ? String(extractedData._tablesFound) : "—"],
                           ["Before dedup",extractedData._itemsBeforeDedup != null ? String(extractedData._itemsBeforeDedup) : "—"],
                           ["After dedup", String(data?.lineItems?.length ?? "—")],
-                          ["Confidence",  extractedData.confidence != null ? `${extractedData.confidence}%` : extractedData.classificationConfidence != null ? `${extractedData.classificationConfidence}%` : "—"],
+                          ["Reliability", extractedData._reliability ? `${(100 * extractedData._reliability.score).toFixed(1)}%` : "—"],
                           ["VLM engine",  extractedData._vlm_engine ?? "—"],
                           ["Escalated",   extractedData.vlm_escalated ? "YES ⚠" : "no"],
                           ["Doc type",    extractedData.documentType ?? "—"],

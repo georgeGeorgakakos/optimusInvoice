@@ -385,6 +385,7 @@ export async function processInvoiceById(
                 _vlm_engine: (extractionResult as any)._vlm_engine,
                 _vlm_extraction_method: (extractionResult as any)._vlm_extraction_method,
                 _vlm_raw_text: (extractionResult as any)._vlm_raw_text,
+                _reliability: (extractionResult as any)._reliability ?? null, // chance for each value (reliability.py)
                 _unsure: (extractionResult as any)._unsure ?? null,       // header values without a clear label
                 // Supplier template (Template Studio): { id, vat, used, lines, reasons } or null
                 _layout_template: (extractionResult as any)._layout_template ?? null,

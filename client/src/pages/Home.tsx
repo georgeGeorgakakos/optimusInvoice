@@ -29,7 +29,7 @@ const features = [
   {
     icon: Brain,
     title: "AI-Powered Extraction",
-    desc: "Vision Language Models extract line items, totals, and vendor data with near-human accuracy from any format.",
+    desc: "Vision Language Models extract line items, totals, and vendor data from any format, and every value shows the evidence behind it.",
   },
   {
     icon: Layers,
@@ -54,7 +54,7 @@ const features = [
 ];
 
 const stats = [
-  { value: "99%", label: "Extraction Accuracy" },
+  { value: "100%", label: "Values With Evidence" },
   { value: "< 5s", label: "Avg. Processing Time" },
   { value: "20×", label: "Faster than Manual" },
   { value: "100%", label: "Audit Trail Coverage" },

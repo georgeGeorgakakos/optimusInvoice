@@ -5,6 +5,7 @@ import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, protectedProcedure, router } from "./_core/trpc";
 import { clientProfileRouter } from "./clientProfileRouter";
 import { vlmRouter } from "./vlmRouter";
+import { accuracyRouter } from "./accuracyRouter";
 import { knowledgeRouter } from "./knowledgeRouter";
 import { layoutTemplateRouter } from "./layoutTemplateRouter";
 import {
@@ -40,6 +41,7 @@ export const appRouter = router({
     vlm: vlmRouter,
     layoutTemplates: layoutTemplateRouter,
     readingKnowledge: knowledgeRouter,
+    accuracy: accuracyRouter,
     locations: locationsRouter,
 
     // ─── Extractions: list, view, delete, manually re-export the JSON dumps ──

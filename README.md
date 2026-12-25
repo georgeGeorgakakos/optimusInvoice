@@ -37,6 +37,7 @@ PDF in → OCR / vision models → validated invoice JSON → product matching w
 | Teach the app a supplier's invoice, or fix one that waits for me | [Template Studio](docs/TEMPLATE_STUDIO.md) |
 | Teach it a foreign date, a number format or what a line means, and share that with other locations | [Reading knowledge](docs/READING_KNOWLEDGE.md) |
 | Upload one PDF with several invoices | [Several invoices in one PDF](docs/SEVERAL_INVOICES.md) |
+| Understand accuracy, chance and model confidence, and what the app adds on top of the models | [Accuracy](docs/ACCURACY.md) |
 | Install it on Windows or Linux without Docker | [Desktop app](docs/DESKTOP.md) |
 | Create the installation file for Windows or Linux | [Installer](installer/README.md) |
 | Run it with Docker | [Deployment](#15-deployment) |
@@ -383,6 +384,9 @@ timeline
 | **Template Studio** | – | Drag and drop, automatic placement, changes by prompt, try-out on earlier invoices. See the [guide](docs/TEMPLATE_STUDIO.md) |
 | **Reading knowledge** | – | Teach dates, numbers, suppliers and line meanings. Suggestions of a model. Shared between locations. See the [guide](docs/READING_KNOWLEDGE.md) |
 | **Several invoices in one PDF** | – | Finds where each invoice starts, with one or more pages. Proves the header with the myDATA UID. See the [guide](docs/SEVERAL_INVOICES.md) |
+| **Accuracy** | "90%" was 80 + 10 points because lines were found | Calculated per value from the evidence, corrected by checked invoices, measured on the **Accuracy** page. See the [guide](docs/ACCURACY.md) |
+| **E-invoices** | The picture was read | The data inside ZUGFeRD, Factur-X and UBL PDFs is used, with no model |
+| **Qwen3.5 and Qwen3-VL answers** | Free text | A fixed form (`VISION_SCHEMA=0` turns it off) |
 | **Centred descriptions, discounts in €, empty columns** | Table not recognised | Read correctly, including the timologio form |
 | **Locations** | The catalogue push called addresses that OptimusDB doesn't have | Removed. Approved invoices are shared through `crudput` (§2.6) |
 | **Payable and withholding** | Dropped between the extraction service and the app | Stored with the invoice |
@@ -434,6 +438,7 @@ flowchart LR
 | [`docs/TEMPLATE_STUDIO.md`](docs/TEMPLATE_STUDIO.md) | Template Studio: how to teach a supplier, what is checked, limits, API | 🟢 New |
 | [`docs/READING_KNOWLEDGE.md`](docs/READING_KNOWLEDGE.md) | What people teach the app: formats, suppliers, line meanings, model suggestions, sharing, API | 🟢 New |
 | [`docs/SEVERAL_INVOICES.md`](docs/SEVERAL_INVOICES.md) | One PDF with several invoices: signs, rules, UID proof, joining and splitting | 🟢 New |
+| [`docs/ACCURACY.md`](docs/ACCURACY.md) | How likely each value is right: method, checks, papers, measuring, e-invoices, API | 🟢 New |
 | [`docs/TECHNOLOGIES.md`](docs/TECHNOLOGIES.md) | Every framework, library, AI model and outside service: version, licence, where it is used, what leaves the computer. Interactive page: `docs/technologies/index.html` | 🟢 New |
 | [`installer/README.md`](installer/README.md) | One script that makes the Windows or Linux installation file, with licence, author and research | 🟢 New |
 | [`docs/SAVINGS_AND_ROI.md`](docs/SAVINGS_AND_ROI.md) | How the Dashboard estimates time and cost saved, what it leaves out, and how to calculate a real ROI | 🟢 New |
@@ -735,6 +740,7 @@ Each deployment serves **one receiving client** (the operator, e.g. METRO or Fer
 | `/templates` | Template Studio | Teach a supplier's layout by drag and drop or by prompt ([guide](docs/TEMPLATE_STUDIO.md)) |
 | `/extractions` | Extractions | Browse / view / delete archived JSON by date and client |
 | `/knowledge-base` | Knowledge Base | What each supplier calls your products, rules, suppliers, Excel export and import |
+| `/accuracy` | Accuracy | Measured accuracy with its margin, where the mistakes are, random checks ([guide](docs/ACCURACY.md)) |
 | `/rules` | Learned Rules | Learned rules with their examples, on / off, delete, add and try a rule |
 | `/addons` | Add-ons | Models for the desktop app: download, pause, delete, add from a file |
 | `/erp-model` | ERP Products | Product list with edit, import and export; waiting lines; matching settings |
@@ -761,6 +767,7 @@ All endpoints are tRPC procedures under `/api/trpc`. Types flow end-to-end, so T
 | `products` | `search`, `match`, `confirmMatch` |
 | `rules` | `list`, `tryOut`, `add`, `setStatus` |
 | `knowledgeBase` | `mappings`, `addMapping`, `updateMapping`, `deleteMapping`, `importMappings`, `suppliers`, `stats` |
+| `accuracy` | `invoice`, `check`, `draw`, `overview` |
 | `addons` | `info`, `list`, `download`, `pause`, `remove`, `importFile` (desktop app) |
 | `erpModel` | `list`, `all`, `categories`, `stats`, `add`, `update`, `bulkUpdate`, `remove`, `planImport`, `import`, `addDefault`, `removeDefault`, `waiting`, `matchWaiting`, `settings` |
 | `softone` | `testConnection`, `getProducts`, `findProduct`, `getSuppliers`, `findSupplier`, `createInvoice` |
@@ -779,7 +786,7 @@ All endpoints are tRPC procedures under `/api/trpc`. Types flow end-to-end, so T
 
 ### Data model
 
-Tables (Drizzle, `drizzle/schema.ts`; created in OptimusDB as `oi_<table>`): `users`, `invoices` (now also the queue: `status`, `engine`, `progress`, `retryCount`, `queuedAt`…, and `approvedAt`, `approvedBy`, `sharedAt`, `shareError`), `invoiceLineItems`, `suppliers`, `products`, `productMappings`, `transformationRules`, `configuration` (`settingsJson`), `notifications`, `approvals`, `supplierTemplates`, `readingKnowledge`. The full column reference is in [Technical doc §8](docs/OptimusInvoice_TechnicalDoc.md#6-database-schema). On OptimusDB the app creates and extends the tables itself on startup (`server/optimusdb/schemaBootstrap.ts`); `Dockerfile.app` runs `pnpm db:push` only for the legacy MySQL backend.
+Tables (Drizzle, `drizzle/schema.ts`; created in OptimusDB as `oi_<table>`): `users`, `invoices` (now also the queue: `status`, `engine`, `progress`, `retryCount`, `queuedAt`…, and `approvedAt`, `approvedBy`, `sharedAt`, `shareError`), `invoiceLineItems`, `suppliers`, `products`, `productMappings`, `transformationRules`, `configuration` (`settingsJson`), `notifications`, `approvals`, `supplierTemplates`, `readingKnowledge`, `accuracyChecks`. The full column reference is in [Technical doc §8](docs/OptimusInvoice_TechnicalDoc.md#6-database-schema). On OptimusDB the app creates and extends the tables itself on startup (`server/optimusdb/schemaBootstrap.ts`); `Dockerfile.app` runs `pnpm db:push` only for the legacy MySQL backend.
 
 ---
 
@@ -1080,6 +1087,7 @@ When something changes, update the matching section:
 | Template Studio | [TEMPLATE_STUDIO.md](docs/TEMPLATE_STUDIO.md) |
 | teaching, line meanings, suggestions or shared knowledge | [READING_KNOWLEDGE.md](docs/READING_KNOWLEDGE.md) |
 | how a PDF is divided into invoices | [SEVERAL_INVOICES.md](docs/SEVERAL_INVOICES.md) |
+| a check, its strength or how accuracy is measured | [ACCURACY.md](docs/ACCURACY.md) |
 | a package, model or container | `docs/technologies/data.mjs`, then `node docs/technologies/make.mjs` |
 | a doc in `docs/` | the **Guides** menu at the top, and the §5 status column |
 

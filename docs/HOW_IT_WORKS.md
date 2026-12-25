@@ -80,11 +80,13 @@ Step by step in the code:
 
 **One PDF with several invoices** is divided first: `splitIfNeeded()` in `server/splitInvoices.ts` adds a row for each. See [Several invoices in one PDF](SEVERAL_INVOICES.md).
 
+**How sure the app is:** `reliability.assess()` in the reading service calculates a chance for each value, and `reliabilityOf()` in `server/accuracyDb.ts` corrects it with the invoices you checked. See [Accuracy](ACCURACY.md).
+
 You can close the browser after step 1. The page only asks the app every few seconds how far it is.
 
 ## 3. How an invoice is read
 
-This happens in `_do_extract_pdf()` in the reading service. It tries the quickest way first and stops at the first one that works.
+This happens in `_do_extract_pdf()` in the reading service. It tries the quickest way first and stops at the first one that works. A PDF with e-invoice data inside (ZUGFeRD, Factur-X, UBL) needs none of them: `einvoice.read()` takes the values directly.
 
 ```mermaid
 flowchart TD
@@ -255,6 +257,7 @@ stateDiagram-v2
 | Learned rules | `transformationRules` |
 | Templates | `supplierTemplates` |
 | What people taught about formats and words | `readingKnowledge` |
+| Values that a person checked, right or wrong | `accuracyChecks` |
 | Suppliers, approvals, notifications, settings | `suppliers`, `approvals`, `notifications`, `configuration` |
 | Approved invoices of all locations | OptimusDB store `oi_shared_invoices` |
 | Knowledge and templates offered to other locations | OptimusDB store `oi_reading_knowledge` |

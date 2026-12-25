@@ -275,6 +275,9 @@ COPY template_fields.py    .
 COPY reading_knowledge.py  .
 COPY layout_suggest.py     .
 COPY page_splitter.py      .
+COPY einvoice.py           .
+COPY vision_answer.py      .
+COPY reliability.py        .
 COPY geometric_columns.py .
 #                       ^ REQUIRED: Template Studio. vlm_service.py imports the first
 #                         two at startup; geometric_columns.py is their dependency.

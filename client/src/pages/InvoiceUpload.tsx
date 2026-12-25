@@ -275,7 +275,7 @@ function QueueRow({ item, onRemove, onView }: {
                           ["VAT",        item.debug.parsedFields.vatAmount],
                           ["Total",      item.debug.parsedFields.totalAmount],
                           ["Doc type",   item.debug.parsedFields.documentType],
-                          ["Confidence", item.debug.parsedFields.classificationConfidence != null
+                          ["Type is certain", item.debug.parsedFields.classificationConfidence != null
                               ? item.debug.parsedFields.classificationConfidence + "%" : undefined],
                         ].map(([label, val]) => val != null && String(val) !== "" && (
                             <div key={String(label)} className="flex gap-1.5">

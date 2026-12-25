@@ -335,4 +335,16 @@ export const readingKnowledge = mysqlTable("readingKnowledge", {
   lastUsed: timestamp("lastUsed"),
 });
 
+/** Invoices that a person checked value by value: the base of the measured accuracy (server/accuracyDb.ts). */
+export const accuracyChecks = mysqlTable("accuracyChecks", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  invoiceId: int("invoiceId").notNull(),
+  sampled: int("sampled").default(0).notNull(), // 1 = the invoice was chosen by lot
+  reader: varchar("reader", { length: 40 }).notNull(), // supplier_template | auto_layout | text | vision | ocr | e_invoice
+  missingLines: int("missingLines").default(0).notNull(), // lines on the page that were not read
+  fieldsJson: text("fieldsJson").notNull(), // JSON [{ key, kind, group, p, ok }]
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
 export type ReadingKnowledge = typeof readingKnowledge.$inferSelect;

@@ -587,3 +587,40 @@ def merge_pages(pages: List[Optional[Dict[str, Any]]]) -> Optional[Dict[str, Any
         return out
 
     return merge(pages)
+
+
+# ── The header of any invoice, proven by its UID ──────────────────────────────
+def header_facts(data: bytes, knowledge: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
+    """
+    {"text", "digital", "facts": {"source": "uid", "invoice_number", …}, "mark"}. Never raises.
+
+    `text` of a scan is Tesseract's: a second reader, independent of the model.
+    """
+    out: Dict[str, Any] = {"text": "", "digital": False, "facts": {}, "mark": None}
+    try:
+        import pdfplumber
+        import pypdfium2 as pdfium
+        with pdfplumber.open(io.BytesIO(data)) as pdf:
+            n = len(pdf.pages)
+            doc = pdfium.PdfDocument(data)
+            try:
+                found = []
+                for i in sorted({0, 1, n - 2, n - 1} & set(range(n))):
+                    with kn.using(knowledge or [], pdf.pages[i].extract_text() or ""):
+                        found.append(evidence(pdf, doc, i))
+            finally:
+                doc.close()
+        out["digital"] = not found[0].scan
+        out["text"] = "\n".join(e.text for e in found)
+        for ev in found:
+            _prove(ev, [e for e in found if e is not ev])
+        proven = [e for e in found if e.proven]
+        if proven and len({(_sig(e.number), e.dates[0], e.vats[0]) for e in proven}) == 1:
+            e = proven[0]
+            out["facts"] = {"source": "uid", "invoice_number": e.number, "invoice_date": e.dates[0], "supplier_vat": e.vats[0]}
+            log.info("[UID] number %s, date and ΑΦΜ are proven", e.number)
+        marks = set().union(*(e.marks for e in found))
+        out["mark"] = next(iter(marks)) if len(marks) == 1 else None
+    except Exception as exc:
+        log.warning("[UID] not checked: %s", exc)
+    return out

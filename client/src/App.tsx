@@ -22,6 +22,7 @@ import ProcessingQueue from "./pages/ProcessingQueue";
 import TemplateStudio from "./pages/TemplateStudio";
 import Locations from "./pages/Locations";
 import Addons from "./pages/Addons";
+import Accuracy from "./pages/Accuracy";
 
 function Router() {
     return (
@@ -36,6 +37,7 @@ function Router() {
             <Route path={"/locations"} component={Locations} />
             <Route path={"/rules"} component={RuleLearning} />
             <Route path={"/knowledge-base"} component={KnowledgeBase} />
+            <Route path={"/accuracy"} component={Accuracy} />
             <Route path={"/configuration"} component={Configuration} />
             <Route path={"/approvals"} component={Approvals} />
             <Route path={"/addons"} component={Addons} />

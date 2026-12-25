@@ -47,6 +47,7 @@ export const APP_TABLES: MySqlTable[] = [
     schema.approvals,
     schema.supplierTemplates,
     schema.readingKnowledge,
+    schema.accuracyChecks,
 ];
 
 /** Secondary indexes worth having on SQLite (queue claim, per-user lists, joins). */

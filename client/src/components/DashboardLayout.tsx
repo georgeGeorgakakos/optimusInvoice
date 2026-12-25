@@ -29,6 +29,7 @@ import {
   FileText,
   Brain,
   Settings,
+  Target,
   Database,
   Bell,
   CheckCircle2,
@@ -68,6 +69,7 @@ const menuItems = [
   { icon: Columns3,        label: "Template Studio", path: "/templates" },
   { icon: Brain,           label: "Learned Rules",   path: "/rules" },
   { icon: Database,        label: "Knowledge Base",  path: "/knowledge-base" },
+  { icon: Target,          label: "Accuracy",        path: "/accuracy" },
   { icon: Puzzle,          label: "Add-ons",         path: "/addons" },   // desktop app only
   { icon: Settings,        label: "Configuration",   path: "/configuration" },
   { icon: Building2,       label: "Corporate Details",  path: "/settings/client-profile" },
