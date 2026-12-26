@@ -8,7 +8,8 @@ import { Download, Loader2, Search } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { Link, useLocation, useSearch } from "wouter";
 
-type Result = RouterOutputs["ask"]["question"];
+type Reply = RouterOutputs["ask"]["question"];
+type Result = Extract<Reply, { kind: "answer" }>;
 const EXAMPLES = ["How much did we buy each month this year?", "Which prices went up this month?", "Which invoices wait longer than a week?", "Τι αγοράσαμε τους τελευταίους 3 μήνες;", "Πόσα τιμολόγια ανά προμηθευτή;"];
 const money = (n: number, currency: string) => { try { return n.toLocaleString("el-GR", { style: "currency", currency }); } catch { return `${n.toLocaleString("el-GR", { minimumFractionDigits: 2 })} ${currency}`; } };
 const day = (d: string | null) => (d ? d.split("-").reverse().join("/") : "–");
@@ -23,11 +24,11 @@ export default function Ask() {
     const search = useSearch(), [, go] = useLocation(), id = useId();
     const [question, setQuestion] = useState(() => new URLSearchParams(search).get("q") ?? "");
     const ask = trpc.ask.question.useMutation(), asked = useRef("");
-    const run = (q: string) => { const text = q.trim(); if (text.length < 3) return; asked.current = text; setQuestion(text); ask.mutate({ question: text }); go(`/ask?q=${encodeURIComponent(text)}`, { replace: true }); };
+    const run = (q: string) => { const text = q.trim(); if (text.length < 2) return; asked.current = text; setQuestion(text); ask.mutate({ question: text }); go(`/ask?q=${encodeURIComponent(text)}`, { replace: true }); };
     const linked = new URLSearchParams(search).get("q");
     useEffect(() => { if (linked && linked !== asked.current) run(linked); }, [linked]); // eslint-disable-line react-hooks/exhaustive-deps
     // While a changed plan is calculated, the last answer stays.
-    const [last, setLast] = useState<Result | null>(null);
+    const [last, setLast] = useState<Reply | null>(null);
     useEffect(() => { if (ask.data) setLast(ask.data); }, [ask.data]);
     return (
         <DashboardLayout>
@@ -40,22 +41,40 @@ export default function Ask() {
                     <label htmlFor={id} className="sr-only">Your question</label>
                     <div className="flex flex-wrap gap-2">
                         <input id={id} autoFocus maxLength={500} value={question} onChange={e => setQuestion(e.target.value)} placeholder="How much did we buy from … since September, by month?" className="h-12 min-w-0 flex-[1_1_20rem] rounded-xl border border-input bg-white px-4 text-base" />
-                        <Button type="submit" className="h-12 px-6" disabled={question.trim().length < 3 || ask.isPending}>{ask.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />} Ask</Button>
+                        <Button type="submit" className="h-12 px-6" disabled={question.trim().length < 2 || ask.isPending}>{ask.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />} Ask</Button>
                     </div>
                     {!last && <div className="flex flex-wrap gap-2">{EXAMPLES.map(x => <Button key={x} type="button" variant="outline" size="sm" onClick={() => run(x)}>{x}</Button>)}</div>}
                 </form>
                 {ask.error && <p role="alert" className="text-red-700">{ask.error.message}</p>}
                 {ask.isPending && !last && <p className="text-slate-600">Calculating. Unusual questions go to the text model, which can take a minute.</p>}
-                {last && <Shown result={last} waiting={ask.isPending} onPlan={plan => ask.mutate({ plan: { ...plan } })} />}
+                {last && last.kind !== "answer" && <About reply={last} onAsk={run} />}
+                {last?.kind === "answer" && <Shown result={last} waiting={ask.isPending} onPlan={plan => ask.mutate({ plan: { ...plan } })} />}
             </div>
         </DashboardLayout>
+    );
+}
+
+/** For "What can you do for me?", and for questions about something else. Fixed text: no model and no amount. */
+function About({ reply, onAsk }: { reply: Exclude<Reply, { kind: "answer" }>; onAsk: (q: string) => void }) {
+    const gr = reply.greek, help = reply.kind === "help", from = reply.supplier;
+    const can = gr ? ["Πόσο αγοράσατε, ανά μήνα, προμηθευτή, προϊόν ή κατάστημα", "Πόσα τιμολόγια έχετε, και ποια περιμένουν έγκριση", "Ποιες τιμές ανέβηκαν ή έπεσαν"]
+        : ["How much you bought, by month, supplier, product or location", "How many invoices you have, and which ones wait for approval", "Which prices went up or down"];
+    const examples = gr ? ["Πόσα τιμολόγια ανά προμηθευτή;", "Ποιες τιμές ανέβηκαν αυτόν τον μήνα;", from ? `Πόσο αγοράσαμε φέτος από ${from};` : "Πόσο αγοράσαμε φέτος;"]
+        : ["How many invoices by supplier?", "Which prices went up this month?", from ? `How much did we buy from ${from} this year?` : "How much did we buy this year?"];
+    return (
+        <section className="max-w-3xl space-y-4 rounded-xl border bg-white p-5" data-testid="about" lang={gr ? "el" : "en"}>
+            <h2 className="text-xl font-semibold" aria-live="polite">{gr ? (help ? "Απαντώ σε ερωτήσεις για τα τιμολόγιά σας" : "Αυτό δεν μοιάζει με ερώτηση για τιμολόγια") : help ? "I answer questions about your invoices" : "This doesn't look like a question about invoices"}</h2>
+            <div><p>{gr ? "Μπορώ να υπολογίσω:" : "I can calculate:"}</p><ul className="mt-1 list-disc space-y-1 pl-5">{can.map(c => <li key={c}>{c}</li>)}</ul></div>
+            <div className="space-y-2"><p>{gr ? "Δοκιμάστε:" : "Try:"}</p><div className="flex flex-wrap gap-2">{examples.map(x => <Button key={x} type="button" variant="outline" size="sm" className="h-auto min-h-9 max-w-full shrink whitespace-normal text-left" onClick={() => onAsk(x)}>{x}</Button>)}</div></div>
+            <p className="text-slate-600">{gr ? "Δεν γνωρίζω τι έχει πληρωθεί ή πότε λήγει, ούτε γιατί άλλαξε κάτι. Για να βρείτε ένα τιμολόγιο, πατήστε Ctrl+K." : "I don't know what is paid or due, or why something changed. To find one invoice, press Ctrl+K."}</p>
+        </section>
     );
 }
 
 function Shown({ result, waiting, onPlan }: { result: Result; waiting: boolean; onPlan: (p: Plan) => void }) {
     const { answer: a, plan } = result, prices = plan.what === "prices" || plan.what === "price_changes", list = plan.what === "list", first = a.groups[0]?.currency, most = Math.max(...a.groups.map(g => Math.abs(g.value)), 0);
     const label = (l: string) => (plan.by === "month" ? month(l) : l);
-    const headline = prices ? `${a.prices.length} ${plan.what === "prices" ? (a.prices.length === 1 ? "price" : "prices") : a.prices.length === 1 ? "price changed" : "prices changed"}` : list ? `${a.count} ${a.count === 1 ? "invoice" : "invoices"}` : a.totals.length ? a.totals.map(t => value(a, t.value, t.currency)).join(" and ") : "Nothing found";
+    const headline = prices ? `${a.prices.length} ${plan.what === "prices" ? (a.prices.length === 1 ? "price" : "prices") : a.prices.length === 1 ? "price changed" : "prices changed"}` : list ? (a.invoices.length === 1 && plan.limit === 1 ? `${a.invoices[0].number ?? "Invoice"} · ${day(a.invoices[0].date)}` : `${plan.limit ? a.invoices.length : a.count} ${(plan.limit ? a.invoices.length : a.count) === 1 ? "invoice" : "invoices"}`) : a.totals.length ? a.totals.map(t => value(a, t.value, t.currency)).join(" and ") : "Nothing found";
     const csv = () => {
         const cell = (v: unknown) => { const t = String(v ?? ""); return typeof v === "number" ? t : `"${/^[=+@\-\t]/.test(t) ? "'" : ""}${t.replace(/"/g, '""')}"`; };
         const rows: unknown[][] = prices ? [["Product", "Supplier", "Before", "Now", "Change", "Currency", "Date", "Invoice"], ...a.prices.map(p => [p.product, p.supplier, p.before, p.now, p.change, p.currency, p.date, p.invoice])]
@@ -71,12 +90,12 @@ function Shown({ result, waiting, onPlan }: { result: Result; waiting: boolean; 
                 <div className="flex flex-wrap items-start justify-between gap-3">
                     <div>
                         <p className="text-3xl font-semibold tracking-tight tabular-nums" aria-live="polite">{headline}</p>
-                        <p className="mt-1 text-slate-600">{list ? "From" : `${WHAT[plan.what]}, from ${a.count} of`} {result.all} {result.all === 1 ? "invoice" : "invoices"}{plan.from || plan.to ? `, ${plan.from ? `from ${day(plan.from)}` : ""}${plan.from && plan.to ? " " : ""}${plan.to ? `to ${day(plan.to)}` : ""}` : ""}</p>
+                        <p className="mt-1 text-slate-600">{list ? (plan.order === "newest" ? "The newest first, from" : plan.order === "oldest" ? "The oldest first, from" : plan.limit ? (plan.order === "least" ? "The smallest first, from" : "The largest first, from") : "From") : `${WHAT[plan.what]}, from ${a.count} of`} {result.all} {result.all === 1 ? "invoice" : "invoices"}{plan.from || plan.to ? `, ${plan.from ? `from ${day(plan.from)}` : ""}${plan.from && plan.to ? " " : ""}${plan.to ? `to ${day(plan.to)}` : ""}` : ""}</p>
                     </div>
                     {(a.count > 0 || a.prices.length > 0) && <Button size="sm" variant="outline" onClick={csv}><Download className="h-4 w-4" /> CSV</Button>}
                 </div>
                 {result.cannot.map(c => <p key={c} role="alert" className="rounded-lg bg-amber-50 px-3 py-2 text-amber-950">{c}</p>)}
-                {result.unknown.length > 0 && <p role="alert" className="rounded-lg bg-amber-50 px-3 py-2 text-amber-950">Not understood: {result.unknown.join(", ")}. The text model is not ready to help, so these words were left out. Check the settings beside the answer.</p>}
+                {result.unknown.length > 0 && <p role="alert" className="rounded-lg bg-amber-50 px-3 py-2 text-amber-950">Not understood: {result.unknown.join(", ")}. {result.by === "model" ? "The text model could not explain these words either, so they were left out." : "The text model is not ready to help, so these words were left out."} Check the settings beside the answer.</p>}
                 {a.notes.length > 0 && <ul className="list-disc space-y-0.5 pl-5 text-slate-700">{a.notes.map(n => <li key={n}>{n}</li>)}</ul>}
 
                 {a.groups.length > 0 && <ul className="space-y-3">{a.groups.map(g => (

@@ -9,6 +9,7 @@ Write a question in Greek or English. The app calculates the answer from your in
 * [What you can ask](#what-you-can-ask)
 * [How it works](#how-it-works)
 * [An example, step by step](#an-example-step-by-step)
+* [Which model is used](#which-model-is-used)
 * [Where the data comes from](#where-the-data-comes-from)
 * [What is counted](#what-is-counted)
 * [Is RAG used? Are embeddings used?](#is-rag-used-are-embeddings-used)
@@ -25,6 +26,9 @@ Write a question in Greek or English. The app calculates the answer from your in
 | Which invoices wait longer than a week? | A list to work through |
 | Τι αγοράσαμε από Θεσσαλονίκη; | Products of one location |
 | Show the 5 biggest invoices in Q3 2026 | A list |
+| Ποιο τιμολόγιο είναι πιο πρόσφατο; | One invoice |
+| Which month was the most expensive? | The months, the highest first |
+| Ποιοι είναι οι προμηθευτές μου; | Each supplier, with its amount |
 | How much VAT did we pay in October? | An amount |
 | Price of "paper A4" | Every price that was paid |
 
@@ -63,7 +67,29 @@ This feature uses the text model of the reading service (Qwen2.5-3B), not the se
 | 6. Calculate | The app adds the amounts of each month |
 | 7. Show | The amounts, notes about anything left out, the plan, and the invoices behind the answer |
 
+`server/askQuestions.test.ts` holds more than 60 everyday questions that the rules understand without the model. Add a question there when one is misunderstood.
+
+**When the question isn't about invoices,** the app doesn't calculate and doesn't ask the model. "What can you do for me?", "help" and "hello" get a short explanation with examples, in Greek or English. "What is the weather?" gets "This doesn't look like a question about invoices".
+
+**The model is not trusted.** A small model likes to fill in every field. In a real test with Qwen2.5-3B, the question "what can you do for me?" came back with a supplier, today's date and "only approved", all invented. So each value from the model is kept only if the question says something like it: a date needs a word about time, a supplier needs a word that looks like its name (also in the other alphabet), "approved" needs a word about approval.
+
 **When the model helps,** it fills in the same form. Dates, names and limits that the rules already found stay as they are.
+
+## Which model is used
+
+Most answers use **no model**. Rules read the question, and code calculates.
+
+| Job | Model |
+|---|---|
+| A question with words that the rules don't know | **Qwen2.5-3B-Instruct**, 4-bit, with llama.cpp in the container `vlm` |
+| Calculating the answer | None |
+| The separate [Search](SEARCH.md) | bge-m3, for similar meaning |
+
+Everything runs on your computer. The TinyLlama inside OptimusDB isn't used.
+
+* Qwen2.5-3B is small. On an office PC it needed 18 and 32 seconds for two questions, and it invented values in both.
+* Its licence allows research only, no commercial use. See [Technologies](TECHNOLOGIES.md#before-you-give-it-to-a-customer).
+* This is not a chatbot. It understands everyday questions about invoices, not every question.
 
 ## Where the data comes from
 
@@ -181,7 +207,7 @@ When the rules recognise one of these, a yellow message says so above the answer
 
 ### Not tested yet
 
-The rules and the calculation have automatic tests. The step with the model was tested with a stand-in, not with the real Qwen2.5-3B. How many questions of real users are understood hasn't been measured.
+The rules and the calculation have automatic tests. The step with the model was tested with a stand-in that repeats one real wrong answer of Qwen2.5-3B. How many questions of real users are understood hasn't been measured.
 
 ## Files, API and tests
 

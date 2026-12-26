@@ -2,7 +2,7 @@
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { invoices } from "../drizzle/schema";
-import { checkPlan, understand, type Plan } from "@shared/ask";
+import { checkPlan, fold, grounded, inName, purpose, understand, type Plan } from "@shared/ask";
 import { protectedProcedure, router } from "./_core/trpc";
 import { getDb } from "./db";
 import { getLineItemsOfInvoices } from "./invoiceDb";
@@ -62,26 +62,30 @@ export async function askInvoices(input: { question?: string; plan?: unknown }, 
     if (input.plan) plan = checkPlan(input.plan, suppliers, locations);
     else {
         const got = understand(input.question!, day, suppliers, locations);
+        // "What can you do for me?" is no question about invoices. It must never get an amount as its answer.
+        const words = new Set(rows.flatMap(r => r.lines.flatMap(l => fold(`${l.description ?? ""} ${l.code ?? ""}`).split(/[^\p{L}\p{N}]+/u))));
+        const why = purpose(input.question!, got, w => suppliers.some(s => inName(w, s)) || w.length > 2 && [...words].some(x => x.startsWith(w.length > 5 ? w.slice(0, -2) : w)));
+        if (why !== "answer") return { kind: why, greek: /[α-ω]/.test(fold(input.question!)), supplier: suppliers[0] ?? null };
         [plan, by, unknown, cannot] = [got.plan, "rules", got.unknown, got.cannot];
         if (unknown.length) try {       // only then the model, which needs some seconds
             const { callService } = await import("./layoutTemplateRouter");
             const answered = await callService<{ plan: Record<string, unknown>; seconds: number }>("question", { question: input.question, today: day, suppliers: suppliers.slice(0, 60) }, 200000);
-            const theirs = checkPlan(answered.plan, suppliers, locations);
+            const theirs = grounded(input.question!, checkPlan(answered.plan, suppliers, locations)), before = JSON.stringify(plan);
             // Dates, names and limits that the rules recognised are certain. The model fills in the rest.
             plan = checkPlan({
                 ...theirs, what: got.clear ? plan.what : theirs.what, amount: got.clear && plan.amount !== "net" ? plan.amount : theirs.amount, supplier: plan.supplier ?? theirs.supplier, location: plan.location, product: plan.product ?? theirs.product, from: plan.from ?? (plan.to ? null : theirs.from), to: plan.to ?? (plan.from ? null : theirs.to),
                 min: plan.min ?? theirs.min, max: plan.max ?? theirs.max, olderThan: plan.olderThan, status: plan.status !== "any" ? plan.status : theirs.status, by: plan.by !== "none" ? plan.by : theirs.by, limit: plan.limit ?? theirs.limit, order: plan.order,
             }, suppliers, locations);
-            [by, unknown, seconds] = ["model", [], answered.seconds];
+            [by, unknown, seconds] = ["model", JSON.stringify(plan) === before ? unknown : [], answered.seconds];
         } catch (e: any) { console.warn(`[Ask] model: ${e?.message ?? e}`); }
     }
     const got = answer(plan, rows, day);
     if (note) got.notes.unshift(note);
-    return { plan, by, unknown, cannot, seconds, answer: got, suppliers, locations, all: rows.length };
+    return { kind: "answer" as const, plan, by, unknown, cannot, seconds, answer: got, suppliers, locations, all: rows.length };
 }
 
 export const askRouter = router({
     question: protectedProcedure
-        .input(z.object({ question: z.string().trim().min(3).max(500).optional(), plan: z.record(z.string(), z.unknown()).optional() }).refine(v => v.question || v.plan, "Write a question."))
+        .input(z.object({ question: z.string().trim().min(2).max(500).optional(), plan: z.record(z.string(), z.unknown()).optional() }).refine(v => v.question || v.plan, "Write a question."))
         .mutation(({ input, ctx }) => askInvoices(input, ctx.user.id)),
 });

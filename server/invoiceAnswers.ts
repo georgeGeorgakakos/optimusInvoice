@@ -34,7 +34,7 @@ export function isProduct(line: AskLine, want: string): boolean {
 export function answer(plan: Plan, all: AskInvoice[], today: string): Answer {
     const notes: string[] = [], seen = new Set<string>();
     let twice = 0, undated = 0, empty = 0, noLines = 0;
-    const dated = !!(plan.from || plan.to) || plan.by === "month" || plan.what === "prices" || plan.what === "price_changes";
+    const dated = !!(plan.from || plan.to) || plan.by === "month" || plan.what === "prices" || plan.what === "price_changes" || plan.order === "newest" || plan.order === "oldest";
     const valueOf = (i: AskInvoice) => i[plan.amount];
     const rows = all.filter(i => {
         if (plan.supplier && i.supplier !== plan.supplier || plan.location && i.location !== plan.location) return false;
@@ -83,7 +83,11 @@ export function answer(plan: Plan, all: AskInvoice[], today: string): Answer {
         const label = (i: AskInvoice, l?: AskLine) =>
             plan.by === "month" ? i.date!.slice(0, 7) : plan.by === "supplier" ? i.supplier ?? "Unknown supplier" : plan.by === "location" ? i.location ?? "This location" : plan.by === "product" ? l?.description || l?.code || "No description" : "";
         const list: Piece[] = [];
-        if (plan.what === "count") for (const i of rows) list.push({ i, label: plan.by === "product" ? "" : label(i), value: 1 });
+        if (plan.what === "count") for (const i of rows) {
+            // An invoice with two lines of the same product counts once for it.
+            const of = plan.by === "product" ? new Map(i.lines.filter(l => !plan.product || isProduct(l, plan.product)).map(l => [fold(label(i, l)), label(i, l)])).values() : [label(i)];
+            for (const l of of) list.push({ i, label: l, value: 1 });
+        }
         else if (byLine) for (const { i, l } of pieces) {
             const v = plan.what === "quantity" ? l.quantity : l.amount;
             if (v === null) { empty++; continue; }
@@ -103,17 +107,18 @@ export function answer(plan: Plan, all: AskInvoice[], today: string): Answer {
             g.value += p.value; g.ids.add(p.i); groups.set(k, g);
         }
         const mean = plan.what === "average", round = (v: number) => (out.unit === "money" ? cents(v) : Math.round(v * 1000) / 1000);
-        out.totals = [...totals].map(([currency, t]) => ({ currency, value: round(mean ? t.value / t.ids.size : t.value) })).sort((a, b) => b.value - a.value);
+        out.totals = [...totals].map(([currency, t]) => ({ currency, value: round(mean ? t.value / t.ids.size : plan.what === "count" ? t.ids.size : t.value) })).sort((a, b) => b.value - a.value);
         if (plan.by !== "none") {
             out.groups = [...groups.values()].map(g => ({ label: g.label, currency: g.currency, value: round(mean ? g.value / g.ids.size : g.value), count: g.ids.size }));
-            out.groups.sort(plan.by === "month" ? (a, b) => a.label.localeCompare(b.label) : (a, b) => (plan.order === "least" ? a.value - b.value : b.value - a.value));
+            if (plan.by !== "month") notes.push(`${plural(new Set(out.groups.map(g => fold(g.label))).size, BY[plan.by].replace("By ", ""))} in total.`);
+            out.groups.sort(plan.by === "month" && !plan.limit ? (a, b) => a.label.localeCompare(b.label) : (a, b) => (plan.order === "least" ? a.value - b.value : b.value - a.value));
             const n = plan.limit ?? 100;
             if (out.groups.length > n) { notes.push(`Only ${n} of ${out.groups.length} ${BY[plan.by].replace("By ", "")}s are shown. The total counts all.`); out.groups = out.groups.slice(0, n); }
         }
         if (out.totals.length > 1) notes.push("Different currencies are not added together.");
         if (rows.some(i => i.credit) && out.unit !== "count") notes.push("Credit notes are subtracted.");
     }
-    const sorted = [...rows].sort((a, b) => plan.what === "list" && plan.limit && plan.olderThan === null ? (plan.order === "least" ? 1 : -1) * ((valueOf(a) ?? 0) - (valueOf(b) ?? 0)) : (b.date ?? "").localeCompare(a.date ?? "") || b.id - a.id);
+    const sorted = [...rows].sort((a, b) => plan.order === "oldest" ? (a.date ?? "").localeCompare(b.date ?? "") || a.id - b.id : plan.order === "newest" ? (b.date ?? "").localeCompare(a.date ?? "") || b.id - a.id : plan.what === "list" && plan.limit && plan.olderThan === null ? (plan.order === "least" ? 1 : -1) * ((valueOf(a) ?? 0) - (valueOf(b) ?? 0)) : (b.date ?? "").localeCompare(a.date ?? "") || b.id - a.id);
     const shown = plan.what === "list" && plan.limit ? plan.limit : LIST;
     out.invoices = (plan.what === "price_changes" ? sorted.filter(i => out.prices.some(p => p.link === i.link && p.invoice === i.number)) : sorted).slice(0, shown).map(bare);
     if (rows.length > LIST && shown === LIST) notes.push(`The list shows ${LIST} of ${rows.length} invoices. The calculation counts all.`);

@@ -42,6 +42,8 @@ PDF in → OCR / vision models → validated invoice JSON → product matching w
 | Find out which model is best for my invoices | [Test bench](docs/TEST_BENCH.md) |
 | Ask a question about my invoices | [Ask your invoices](docs/ASK_YOUR_INVOICES.md) |
 | Find an invoice by product, number, amount or meaning, at any location | [Search](docs/SEARCH.md) |
+| Know where the embeddings are stored, and how they lead to an invoice | [Embeddings](docs/SEARCH.md#where-the-embeddings-are-stored) · [From a vector to the invoice](docs/SEARCH.md#from-a-vector-back-to-the-invoice) |
+| Know which model answers the questions | [Which model is used](docs/ASK_YOUR_INVOICES.md#which-model-is-used) |
 | Try the search step by step, and see the papers behind it | [The research](docs/SEARCH.md#the-research-behind-each-step) · interactive page: [`docs/search/index.html`](docs/search/index.html) |
 | Know where the answers come from, and whether RAG or embeddings are used | [Data](docs/ASK_YOUR_INVOICES.md#where-the-data-comes-from) · [RAG and embeddings](docs/ASK_YOUR_INVOICES.md#is-rag-used-are-embeddings-used) |
 | Install it on Windows or Linux without Docker | [Desktop app](docs/DESKTOP.md) |

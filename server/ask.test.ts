@@ -1,6 +1,6 @@
 /** Ask your invoices: what a question means, and the calculation. */
 import { describe, expect, it } from "vitest";
-import { checkPlan, EMPTY, understand, type Plan } from "../shared/ask";
+import { checkPlan, EMPTY, understand, type Plan , EMPTY, grounded, inName, purpose } from "../shared/ask";
 import { answer, isProduct, type AskInvoice } from "./invoiceAnswers";
 
 const DAY = "2026-12-25", SUP = ["Αφοί Δειγματίδη Α.Ε.", "Paper House Ltd", "Χαρτοποιία Βορρά ΕΠΕ", "Παπαδόπουλος Γ."], LOC = ["Αθήνα", "Θεσσαλονίκη"];
@@ -27,7 +27,7 @@ describe("questions", () => {
         ["How much from November 2025 to February?", { from: "2025-11-01", to: "2026-02-28" }],
         ["Price of \"paper A4\"", { what: "prices", product: "paper a4" }],
         ["How many boxes of folders last 3 months", { what: "quantity", product: "boxes folders", from: "2026-09-25" }],
-        ["invoices of the last 14 days", { from: "2026-12-11" }],
+        ["invoices of the last 14 days", { what: "list", from: "2026-12-11" }],
         ["Show invoices over 1000 euro", { what: "list", min: 1000 }],
         ["How many from Paper House?", { supplier: "Paper House Ltd", what: "count" }],
         ["Σύνολο ανά κατάστημα", { by: "location" }],
@@ -50,6 +50,16 @@ describe("questions", () => {
         expect(ask("How much from Paper this year")).toMatchObject({ supplier: "Paper House Ltd" });
         expect(ask("Ποιος είναι ο μεγαλύτερος προμηθευτής;")).toEqual({ by: "supplier" });
     });
+    const aim = (q: string) => purpose(q, understand(q, DAY, SUP, LOC), w => "χαρτι".startsWith(w) || SUP.some(s => inName(w, s)));
+    it.each(["what can you do for me?", "What can I ask?", "How does this work?", "who are you?", "help", "Hello!", "thanks", "Τι μπορείς να κάνεις;", "Τι μπορώ να ρωτήσω;", "Γεια σου", "Βοήθεια", "what can you do with my invoices?"])("explains itself: %s", q => expect(aim(q)).toBe("help"));
+    it.each(["What is the weather today?", "Tell me a joke", "Ποιος κέρδισε τον αγώνα;", "asdf"])("is about something else: %s", q => expect(aim(q)).toBe("other"));
+    it.each(["How much did we buy this year?", "help me find how much we bought", "Hello, how many invoices do we have?", "What do we owe?", "What about Paper House?", "Τι έγινε με τον Papadopoulos;", "χαρτί", "And in October?", "Which prices went up?", "Τι χρωστάμε;", "What did we get last week?"])("is a question about invoices: %s", q => expect(aim(q)).toBe("answer"));
+    it("keeps only what the question says, as the real model invented a supplier, today and approved", () => {
+        const made = checkPlan({ what: "sum", by: "month", supplier: SUP[1], from: DAY, to: DAY, status: "approved", limit: 5, min: 10, product: "chairs" }, SUP);
+        expect(grounded("what stuff did we get", made)).toEqual(EMPTY);
+        expect(grounded("5 approved chairs each month from Paper House in the summer, over 10", made)).toEqual(made);
+    });
+    it("a name in the other alphabet is still the name", () => { expect(inName("Kotsovolos", "ΚΩΤΣΟΒΟΛΟΣ ΑΕ")).toBe(true); expect(inName("Georgakakos", "ΓΕΩΡΓΑΚΑΚΟΣ ΓΕΩΡΓΙΟΣ")).toBe(true); expect(inName("weather", "ΓΕΩΡΓΑΚΑΚΟΣ ΓΕΩΡΓΙΟΣ")).toBe(false); });
     it("a plan can only hold what the app calculates", () => {
         expect(checkPlan({ what: "drop table", by: "constructor", supplier: "Someone", from: "2026-13-01", to: "2026-02-30", limit: 1e9, min: "5", product: " x " }, SUP)).toEqual({ ...EMPTY, limit: 500, product: "x" });
         expect(checkPlan({ from: "2026-05-01", to: "2026-01-01" }, SUP)).toMatchObject({ from: "2026-01-01", to: "2026-05-01" });
@@ -99,4 +109,13 @@ describe("answers", () => {
         expect(run({ min: 20, max: 40 }, rows).totals[0].value).toBe(20);
         expect(run({ by: "supplier", limit: 1 }, [...rows, inv({ supplier: "B", net: 1 })]).notes).toContain("Only 1 of 2 suppliers are shown. The total counts all.");
     });
+});
+
+describe("one invoice, and rankings", () => {
+    const inv = (id: number, date: string | null, net: number, products: string[]): AskInvoice => ({ id, link: id, key: null, number: `N${id}`, date, supplier: "S", location: null, net, vat: 0, total: net, currency: "EUR", credit: false, approved: false, arrived: "2026-12-01T00:00:00Z", lines: products.map(description => ({ code: null, description, erpCode: null, quantity: 1, price: 1, amount: 1 })) });
+    const rows = [inv(1, "2026-03-01", 50, ["Paper", "paper", "Ink"]), inv(2, "2026-08-01", 10, ["Paper"]), inv(3, "2026-05-01", 99, []), inv(4, null, 5, [])];
+    const ids = (p: Partial<Plan>) => answer({ ...EMPTY, what: "list", ...p }, rows, DAY).invoices.map(i => i.id);
+    it("newest, oldest, largest, smallest", () => { expect(ids({ order: "newest", limit: 1 })).toEqual([2]); expect(ids({ order: "oldest", limit: 2 })).toEqual([1, 3]); expect(ids({ limit: 1 })).toEqual([3]); expect(ids({ order: "least", limit: 1 })).toEqual([4]); });
+    it("counts a product once for each invoice", () => { const a = answer({ ...EMPTY, what: "count", by: "product" }, rows, DAY); expect(a.groups.map(g => [g.label.toLowerCase(), g.value])).toEqual([["paper", 2], ["ink", 1]]); });
+    it("puts the best month first when it is asked for", () => expect(answer({ ...EMPTY, by: "month", limit: 12 }, rows, DAY).groups.map(g => g.label)).toEqual(["2026-05", "2026-03", "2026-08"]));
 });

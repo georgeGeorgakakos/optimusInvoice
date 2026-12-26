@@ -14,6 +14,8 @@ One search finds invoices by product, number, supplier, amount or date, also at 
 * [Words first, then meaning](#words-first-then-meaning)
 * [The research behind each step](#the-research-behind-each-step)
 * [How the vectors get into OptimusDB](#how-the-vectors-get-into-optimusdb)
+* [Where the embeddings are stored](#where-the-embeddings-are-stored)
+* [From a vector back to the invoice](#from-a-vector-back-to-the-invoice)
 * [Other locations](#other-locations)
 * [Search or Ask your invoices?](#search-or-ask-your-invoices)
 * [Settings, files and API](#settings-files-and-api)
@@ -154,6 +156,54 @@ An *embedding* is a list of numbers (a *vector*) that describes the meaning of a
 ### Why not OptimusDB's own semantic index?
 
 OptimusDB has one (`/semantic/search`). It makes its vectors with TinyLlama, an English chat model that wasn't trained to place similar texts together, and it is not meant for Greek. It also has fixed vectors of 2,048 numbers, so bge-m3 doesn't fit. The app therefore uses the same extension of OptimusDB with its own table and a model made for this. OptimusDB doesn't have to be changed.
+
+## Where the embeddings are stored
+
+In **OptimusDB**, in the table `oi_searchVectors`. It is part of the SQLite file `kbrdbms.db` in the Docker volume `optimusdb-data`, so the embeddings stay when the containers are built again.
+
+One row for each different description:
+
+| Column | What it holds | Example |
+|---|---|---|
+| `id` | Hash of the model and the text, 40 characters | `3f9a…` |
+| `content` | The description | ΣΥΜΜΕΤΟΧΗ ΣΕ ΕΡΕΥΝΗΤΙΚΟ ΠΡΟΓΡΑΜΜΑ |
+| `model` | Vectors of different models can't be compared | `bge-m3-Q4_K_M` |
+| `vector` | 1,024 numbers, one byte each | |
+| `createdAt` | When it was made | |
+
+Five invoices with the same description have one row.
+
+**See it yourself**, in PowerShell:
+
+```powershell
+$body = @{ method = @{ cmd = "sqldml"; argcnt = 1 }; sqldml = "SELECT content, model, length(vector) AS bytes FROM oi_searchVectors" } | ConvertTo-Json
+(Invoke-RestMethod -Method Post -Uri http://localhost:8089/swarmkb/command -ContentType "application/json" -Body $body).data.records
+```
+
+`bytes` should be 1024. PowerShell can show Greek letters wrongly, even when they are stored correctly. If the list is empty, look for `[Embeddings]` in `docker logs vlm`.
+
+## From a vector back to the invoice
+
+A vector only says which **descriptions** are similar. It doesn't hold an invoice number.
+
+```mermaid
+flowchart LR
+  Q["research project"] --> V["Vector of the question"] --> D[("oi_searchVectors")]
+  D -->|"id and similarity"| L["Lines with the same id"] --> I["Their invoices"]
+```
+
+1. OptimusDB returns the `id` and the similarity of the nearest descriptions.
+2. The app calculates the same `id` for the description of each invoice line. Equal `id`, equal text.
+3. It shows the invoices of these lines, if the fixed words, such as a date, fit as well.
+
+| Data | Comes from |
+|---|---|
+| Similar descriptions | `oi_searchVectors` |
+| The invoice: number, supplier, date, amounts | `oi_invoices` |
+| Its lines | `oi_invoiceLineItems` |
+| Approved invoices of other locations | The shared store `oi_shared_invoices` |
+
+[Ask your invoices](ASK_YOUR_INVOICES.md) doesn't use the embeddings.
 
 ## Other locations
 
