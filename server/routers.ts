@@ -7,6 +7,8 @@ import { clientProfileRouter } from "./clientProfileRouter";
 import { vlmRouter } from "./vlmRouter";
 import { accuracyRouter } from "./accuracyRouter";
 import { askRouter } from "./askRouter";
+import { analyticsRouter } from "./analyticsRouter";
+import { booksRouter } from "./booksRouter";
 import { benchRouter } from "./benchRouter";
 import { searchRouter } from "./searchRouter";
 import { knowledgeRouter } from "./knowledgeRouter";
@@ -46,6 +48,8 @@ export const appRouter = router({
     readingKnowledge: knowledgeRouter,
     accuracy: accuracyRouter,
     ask: askRouter,
+    books: booksRouter,
+    analytics: analyticsRouter,
     bench: benchRouter,
     search: searchRouter,
     locations: locationsRouter,

@@ -6,6 +6,8 @@ layout_routes.py — HTTP endpoints of Template Studio (mounted by vlm_service.p
   POST /layout/try      { pdf_b64, ...template }  the same, for another invoice of the supplier
   POST /layout/assist   { ..., instruction }      change the template from a sentence (local model)
   POST /layout/embed    { texts }                 vectors for the search by meaning (embeddings.py)
+  POST /layout/due      { pdf_b64, issued }       the due date or the payment terms (payment_terms.py)
+  POST /layout/statement { pdf_b64 }              the rows of a supplier's account statement
 
 The first three work on the PDF's own text, need no AI model and answer in about
 a second.
@@ -26,6 +28,7 @@ import embeddings
 import layout_suggest
 import layout_template as lt
 import page_splitter
+import payment_terms
 import reading_knowledge as kn
 import template_fields as tf
 
@@ -289,6 +292,27 @@ def cut(req: CutRequest):
         return {"pdfs": [base64.b64encode(p).decode() for p in page_splitter.cut(base64.b64decode(req.pdf_b64), req.groups)]}
     except Exception as exc:
         raise HTTPException(422, str(exc))
+
+
+# ── Payments ──────────────────────────────────────────────────────────────────
+class DueRequest(Request_):
+    issued: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+@router.post("/due")
+def due(req: DueRequest) -> Dict[str, Any]:
+    """When the invoice has to be paid, if it is printed. A scan has no text, so nothing is found."""
+    with _ready(req) as (_data, pdf, _rules):
+        return payment_terms.due_date(pdf, req.issued)
+
+
+@router.post("/statement")
+def statement(req: Request_) -> Dict[str, Any]:
+    with _ready(req) as (_data, pdf, _rules):
+        try:
+            return payment_terms.statement(pdf)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc))
 
 
 class EmbedRequest(BaseModel):

@@ -1,3 +1,4 @@
+import Evidence from "@/components/products/Evidence";
 import { useParams, useLocation } from "wouter";
 import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
@@ -2207,7 +2208,8 @@ export default function InvoiceDetail() {
                               <div>
                                 <p className="font-mono text-sm font-bold text-slate-800">{match.erpCode}</p>
                                 <p className="text-xs text-slate-600 mt-0.5">{match.description}</p>
-                                <p className="text-xs text-slate-400 mt-0.5">{match.reason}</p>
+                                <p className="text-xs text-slate-500 mt-0.5">{match.reason}</p>
+                                <Evidence of={match} />
                               </div>
                               <div className="flex items-center gap-2">
                                 {getConfBadge(Math.round(match.confidence))}

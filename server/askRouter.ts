@@ -29,7 +29,7 @@ export async function loadInvoices(userId: number): Promise<{ rows: AskInvoice[]
         const row: AskInvoice = {
             id: r.id, link: r.id, key: invoiceKey(d.issuer?.vatNumber ?? d.supplierVatNumber, number, date), number, date, supplier: t(d.supplierName) ?? t(d.issuer?.name), location: site?.name ?? null,
             net: n(d.subtotal), vat: n(d.vatAmount), total: n(d.totalAmount), currency: t(d.currency) ?? r.currency ?? "EUR", credit: (d.documentType ?? r.documentType) === "credit_note", approved: !!r.approvedAt, arrived: new Date(r.createdAt).toISOString(),
-            lines: (lines.get(r.id) ?? []).map(l => ({ code: l.supplierCode, description: l.description, erpCode: l.erpCode, quantity: n(l.quantity), price: n(l.unitPrice), amount: n(l.netAmount) })),
+            lines: (lines.get(r.id) ?? []).map(l => ({ code: l.supplierCode, description: l.description, erpCode: l.erpCode, unit: l.unit, quantity: n(l.quantity), price: n(l.unitPrice), amount: n(l.netAmount) })),
         };
         vats.set(row, normaliseVat(d.issuer?.vatNumber ?? d.supplierVatNumber));
         return row;
@@ -40,7 +40,7 @@ export async function loadInvoices(userId: number): Promise<{ rows: AskInvoice[]
             const row: AskInvoice = {
             id: -s.invoiceId, link: null, key: s.key, number: s.invoiceNumber, date: s.invoiceDate, supplier: s.supplierName, location: s.siteName, net: n(s.netAmount), vat: n(s.vatAmount), total: n(s.totalAmount),
             currency: s.currency || "EUR", credit: s.documentType === "credit_note", approved: true, arrived: s.approvedAt,
-            lines: s.lineItems.map(l => ({ code: l.supplierCode, description: l.description, erpCode: l.erpCode, quantity: n(l.quantity), price: n(l.unitPrice), amount: n(l.netAmount) })),
+            lines: s.lineItems.map(l => ({ code: l.supplierCode, description: l.description, erpCode: l.erpCode, unit: l.unit, quantity: n(l.quantity), price: n(l.unitPrice), amount: n(l.netAmount) })),
             };
             rows.push(row);
             vats.set(row, normaliseVat(s.supplierVat));
@@ -49,7 +49,7 @@ export async function loadInvoices(userId: number): Promise<{ rows: AskInvoice[]
     // A name is not always read in the same way. The VAT number says that it is one supplier.
     const known = new Map<string, Map<string, number>>();
     for (const r of rows) { const v = vats.get(r); if (v && r.supplier) { const m = known.get(v) ?? new Map(); m.set(r.supplier, (m.get(r.supplier) ?? 0) + 1); known.set(v, m); } }
-    for (const r of rows) { const m = known.get(vats.get(r) || ""); if (m) r.supplier = [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0]; }
+    for (const r of rows) { const m = known.get(vats.get(r) || ""); if (m) r.supplier = [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))[0][0]; else if (!r.supplier && vats.get(r)) r.supplier = `ΑΦΜ ${vats.get(r)}`; }
     return { rows, note };
 }
 

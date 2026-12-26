@@ -169,6 +169,7 @@ One row for each different description:
 | `content` | The description | ΣΥΜΜΕΤΟΧΗ ΣΕ ΕΡΕΥΝΗΤΙΚΟ ΠΡΟΓΡΑΜΜΑ |
 | `model` | Vectors of different models can't be compared | `bge-m3-Q4_K_M` |
 | `vector` | 1,024 numbers, one byte each | |
+| `usedFor` | 1 = line of an invoice, 2 = product of your list, 3 = both. The search uses only lines | `1` |
 | `createdAt` | When it was made | |
 
 Five invoices with the same description have one row.
@@ -203,7 +204,7 @@ flowchart LR
 | Its lines | `oi_invoiceLineItems` |
 | Approved invoices of other locations | The shared store `oi_shared_invoices` |
 
-[Ask your invoices](ASK_YOUR_INVOICES.md) doesn't use the embeddings.
+[Ask your invoices](ASK_YOUR_INVOICES.md) doesn't use the embeddings. [Product matching](PRODUCT_MATCHING.md) does.
 
 ## Other locations
 

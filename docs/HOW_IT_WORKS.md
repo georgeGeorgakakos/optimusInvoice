@@ -74,7 +74,7 @@ Step by step in the code:
 | 5 | The document type is decided (invoice, credit note, CMR, dispatch note, other) | `detectDocumentType()` | `python-integration.ts` |
 | 6 | Values and lines are saved | `updateInvoiceExtractedData()`, `createInvoiceLineItem()` | `invoiceDb.ts` |
 | 7 | The supplier is found by ΑΦΜ or name | `supplierOfInvoice()` | `matchingDb.ts` |
-| 8 | Each line gets an ERP code, or suggestions | `matchInvoice()` | `matchingDb.ts`, `productMatching.ts` |
+| 8 | Each line gets an ERP code, or suggestions | `matchInvoice()` | `matchingDb.ts`, `productMatching.ts`, [by meaning](PRODUCT_MATCHING.md): `productMeaning.ts` |
 | 9 | A copy is written as a JSON file | `writeExtraction()` | `extractionExporter.ts` |
 | 10 | The clerk is notified | `createNotification()` | `invoiceDb.ts` |
 
@@ -262,6 +262,7 @@ stateDiagram-v2
 | Vectors of product descriptions, for the search by meaning | `searchVectors` |
 | Suppliers, approvals, notifications, settings | `suppliers`, `approvals`, `notifications`, `configuration` |
 | Approved invoices of all locations | OptimusDB store `oi_shared_invoices` |
+| Daily totals of all locations, for [Analytics](ANALYTICS.md) | OptimusDB store `oi_work_totals` |
 | Knowledge and templates offered to other locations | OptimusDB store `oi_reading_knowledge` |
 | PDF files | Docker volume `uploads` |
 | JSON copies of each reading | Docker volume `extractions` |

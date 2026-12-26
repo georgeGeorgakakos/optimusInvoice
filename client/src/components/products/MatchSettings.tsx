@@ -47,6 +47,10 @@ export default function MatchSettings() {
                         <span><span className="block text-sm font-medium">{name}</span><span className="text-sm text-muted-foreground">{text}</span></span>
                     </label>
                 ))}
+                <label className="flex items-start gap-3">
+                    <Switch checked={data.meaning} className="mt-0.5" onCheckedChange={on => put({ matchByMeaning: on })} />
+                    <span><span className="block text-sm font-medium">Same meaning, and other locations</span><span className="text-sm text-muted-foreground">“Copy paper A4” finds “Χαρτί Α4”. These are always suggestions: a person decides, whatever limit is set above</span></span>
+                </label>
             </section>
             <section className="space-y-4 self-start rounded-xl border bg-card p-5">
                 <label className="flex items-start gap-3">

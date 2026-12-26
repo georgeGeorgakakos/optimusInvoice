@@ -46,6 +46,14 @@ PDF in → OCR / vision models → validated invoice JSON → product matching w
 | Know which model answers the questions | [Which model is used](docs/ASK_YOUR_INVOICES.md#which-model-is-used) |
 | Try the search step by step, and see the papers behind it | [The research](docs/SEARCH.md#the-research-behind-each-step) · interactive page: [`docs/search/index.html`](docs/search/index.html) |
 | Know where the answers come from, and whether RAG or embeddings are used | [Data](docs/ASK_YOUR_INVOICES.md#where-the-data-comes-from) · [RAG and embeddings](docs/ASK_YOUR_INVOICES.md#is-rag-used-are-embeddings-used) |
+| Find a product although the words are different, and compare suppliers' prices | [Product matching by meaning](docs/PRODUCT_MATCHING.md) |
+| Measure how well products are matched, with and without other locations | [How well does it work?](docs/PRODUCT_MATCHING.md#how-well-does-it-work) |
+| See the ledger, a supplier's account, VAT and withheld tax | [Ledger, payments and tax](docs/LEDGER_AND_PAYMENTS.md) |
+| Know what to pay and when, and which invoice never came | [Payments](docs/LEDGER_AND_PAYMENTS.md#payments-and-due-dates) · [Missing invoices](docs/LEDGER_AND_PAYMENTS.md#invoices-that-didnt-arrive) |
+| Prepare the myDATA categories and E3 codes | [myDATA categories](docs/LEDGER_AND_PAYMENTS.md#mydata-categories) |
+| Estimate the emissions behind the purchases | [Carbon estimate](docs/CARBON.md) |
+| Compare locations, explain changes, and see your own inflation, a forecast and unusual invoices | [Analytics](docs/ANALYTICS.md) |
+| Read the research behind the analytics, with references and an experiment | [Method of each analysis](docs/ANALYTICS.md#the-nine-questions) · [Totals without a central server](docs/ANALYTICS.md#totals-without-a-central-server) · [References](docs/ANALYTICS.md#references) |
 | Install it on Windows or Linux without Docker | [Desktop app](docs/DESKTOP.md) |
 | Create the installation file for Windows or Linux | [Installer](installer/README.md) |
 | Run it with Docker | [Deployment](#15-deployment) |
@@ -146,6 +154,7 @@ OptimusInvoice removes manual data entry for supplier invoices going into an ERP
 | Users, configuration, queue, invoices, line items, mappings, rules, approvals | MySQL tables | `oi_*` tables in the node's RDBMS (`kbrdbms.db`) | ❌ `sqldml` writes stay on the node you call |
 | Approved invoices with their lines (L3) | – | Document store `oi_shared_invoices` via `crudput`, when `SITE_ID` is set | ✅ yes |
 | Names of the locations | – | Document store `oi_locations` | ✅ yes |
+| Daily totals of the work, without names or invoices | – | Document store `oi_work_totals` | ✅ yes |
 | Supplier templates | `supplierTemplates` | `oi_supplierTemplates` | ❌ not yet |
 | PDFs | `data/uploads/` on the app's disk | same (see [§18 #18](#18-known-issues--tech-debt)) | ❌ (L3 option: IPFS file ingest) |
 | Extraction archive | `extractions/<date>/<client>/…json` on disk | same | ❌ |
@@ -398,6 +407,10 @@ timeline
 | **Check side by side** | Values in a list, the PDF in another window | Each value is marked on the page. Lines can be corrected. See the [guide](docs/CHECK_SIDE_BY_SIDE.md) |
 | **Ask your invoices** | – | Questions in Greek and English, calculated by the app. See the [guide](docs/ASK_YOUR_INVOICES.md) |
 | **Search** | File name and supplier only | Product, number, ΑΦΜ, ΜΑΡΚ, amount and date, by words and by meaning (embeddings in OptimusDB), also at other locations. See the [guide](docs/SEARCH.md) |
+| **Product matching by meaning** | Codes and words only | "Copy paper A4" finds "Χαρτί Α4". Sizes are checked, choices of other locations are shown, prices are compared, and the result can be measured. See the [guide](docs/PRODUCT_MATCHING.md) |
+| **Ledger and payments** | – | Entries, supplier statements, due dates, missing invoices, VAT, withheld tax and myDATA categories. See the [guide](docs/LEDGER_AND_PAYMENTS.md) |
+| **Carbon estimate** | – | From the lines and the factors of the US EPA. See the [guide](docs/CARBON.md) |
+| **Analytics** | – | Nine analyses of the approved invoices of all locations, calculated at each location. See the [guide](docs/ANALYTICS.md) |
 | **E-invoices** | The picture was read | The data inside ZUGFeRD, Factur-X and UBL PDFs is used, with no model |
 | **Qwen3.5 and Qwen3-VL answers** | Free text | A fixed form (`VISION_SCHEMA=0` turns it off) |
 | **Centred descriptions, discounts in €, empty columns** | Table not recognised | Read correctly, including the timologio form |
@@ -455,6 +468,10 @@ flowchart LR
 | [`docs/CHECK_SIDE_BY_SIDE.md`](docs/CHECK_SIDE_BY_SIDE.md) | Checking values beside the PDF: keys, places, what a check is used for | 🟢 New |
 | [`docs/TEST_BENCH.md`](docs/TEST_BENCH.md) | Comparing the engines: how to run, how it is measured, export, limits | 🟢 New |
 | [`docs/SEARCH.md`](docs/SEARCH.md) | Finding invoices: words, embeddings in OptimusDB, other locations, and the research behind it with papers. Interactive page: `docs/search/index.html` | 🟢 New |
+| [`docs/PRODUCT_MATCHING.md`](docs/PRODUCT_MATCHING.md) | Products by meaning: order, sizes, other locations, prices, measuring, papers | 🟢 New |
+| [`docs/LEDGER_AND_PAYMENTS.md`](docs/LEDGER_AND_PAYMENTS.md) | Ledger, supplier statements, due dates, missing invoices, tax, myDATA categories | 🟢 New |
+| [`docs/CARBON.md`](docs/CARBON.md) | The carbon estimate: formula, factors, limits | 🟢 New |
+| [`docs/ANALYTICS.md`](docs/ANALYTICS.md) | Nine analyses: methods, papers, limits, shared totals, experiment. BibTeX: `docs/analytics/references.bib` | 🟢 New |
 | [`docs/ASK_YOUR_INVOICES.md`](docs/ASK_YOUR_INVOICES.md) | Questions about invoices: what works, how it is calculated | 🟢 New |
 | [`docs/TECHNOLOGIES.md`](docs/TECHNOLOGIES.md) | Every framework, library, AI model and outside service: version, licence, where it is used, what leaves the computer. Interactive page: `docs/technologies/index.html` | 🟢 New |
 | [`installer/README.md`](installer/README.md) | One script that makes the Windows or Linux installation file, with licence, author and research | 🟢 New |
@@ -763,7 +780,11 @@ Each deployment serves **one receiving client** (the operator, e.g. METRO or Fer
 | `/ask` | Ask your invoices | Questions in Greek and English ([guide](docs/ASK_YOUR_INVOICES.md)) |
 | `/rules` | Learned Rules | Learned rules with their examples, on / off, delete, add and try a rule |
 | `/addons` | Add-ons | Models for the desktop app: download, pause, delete, add from a file |
-| `/erp-model` | ERP Products | Product list with edit, import and export; waiting lines; matching settings |
+| `/ledger` | Ledger | Entries, supplier accounts, VAT and withheld tax, myDATA categories |
+| `/payments` | Payments | What to pay and when; invoices that didn't arrive |
+| `/carbon` | Carbon estimate | Emissions behind the purchases |
+| `/analytics` | Analytics | Locations, changes, suppliers, prices, own inflation, orders together, forecast, unusual invoices, work |
+| `/erp-model` | ERP Products | Product list with edit, import and export; waiting lines; prices by supplier; how well matching works; settings |
 | `/configuration` | Configuration | ERP connector, **guided engine picker + advanced comparison table**, VLM status grid + preload, native text, ML thresholds |
 | `/settings/client-profile` | Client Profile | Tenant profile editor + ΓΕΜΗ lookup |
 

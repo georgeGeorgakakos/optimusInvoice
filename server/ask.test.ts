@@ -38,7 +38,7 @@ describe("questions", () => {
     it("says which words it does not know, and asks the model then", () => {
         expect(ask("How much for gardening services in May?")).toMatchObject({ unknown: ["gardening", "services"], from: "2026-05-01" });
     });
-    it.each([["How much except Paper House?", /leave out/], ["What percentage is from Paper House?", /percentages/], ["Τι χρωστάμε;", /paid/], ["Which invoices are not paid?", /paid/], ["Compare 2025 with 2026", /compare/], ["How much per week?", /by month/],
+    it.each([["How much except Paper House?", /leave out/], ["What percentage is from Paper House?", /percentages/], ["Τι χρωστάμε;", /page Payments/], ["Which invoices are not paid?", /page Payments/], ["Compare 2025 with 2026", /compare/], ["How much per week?", /by month/],
         ["Γιατί ανέβηκαν οι τιμές;", /why/], ["Show invoice 1523", /number/], ["How much VAT at 13%?", /rate/], ["How much by supplier and month?", /one way/], ["Πόσα ανά προμηθευτή και μήνα;", /one way/], ["How much from Paper House and Παπαδόπουλος?", /two suppliers/]])("says that it can't: %s", (q, say) => {
         expect(understand(q, DAY, SUP, LOC).cannot.join(" ")).toMatch(say);
     });

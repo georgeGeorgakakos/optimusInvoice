@@ -180,7 +180,7 @@ When the rules recognise one of these, a yellow message says so above the answer
 | "By supplier and month" | It divides in one way at a time |
 | "Per week", "per quarter" | Time is divided only by month |
 | "What percentage…" | It shows amounts, not percentages |
-| "What do we owe?", "Which are due?" | Payments and due dates aren't saved |
+| "What do we owe?", "Which are due?" | See the page **Payments** ([guide](LEDGER_AND_PAYMENTS.md#payments-and-due-dates)). Ask doesn't use it yet |
 | "VAT at 13%" | It can't filter by the rate |
 | "Show invoice 1523" | Use the [Search](SEARCH.md) |
 | "Which are duplicates?" | It counts them once, but doesn't list them |

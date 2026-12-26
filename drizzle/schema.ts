@@ -34,6 +34,8 @@ export const suppliers = mysqlTable("suppliers", {
   name: text("name").notNull(),
   taxId: varchar("taxId", { length: 64 }),
   address: text("address"),
+  /** Days until payment that were agreed with the supplier. Null: not known. */
+  paymentDays: int("paymentDays"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
@@ -141,6 +143,10 @@ export const invoices = mysqlTable("invoices", {
   sourceFileKey: varchar("sourceFileKey", { length: 512 }), // the file as it was uploaded
   sourcePages: varchar("sourcePages", { length: 32 }),      // its pages, "1" or "2-3". Null: not looked at yet
   splitInfo: text("splitInfo"),                             // JSON SplitInfo
+
+  // ── When it has to be paid (server/dueDates.ts) ───────────────────────────
+  dueDate: varchar("dueDate", { length: 10 }),              // 2026-12-30, set by a person
+  printedTerms: text("printedTerms"),                       // JSON { date, days, text } as printed. Null: not looked at yet
 });
 
 export type Invoice = typeof invoices.$inferSelect;
@@ -378,10 +384,45 @@ export const benchReadings = mysqlTable("benchReadings", {
 /** The meaning of each different line description, as numbers (server/searchIndex.ts). OptimusDB compares them with sqlite-vec. */
 export const searchVectors = mysqlTable("searchVectors", {
   id: varchar("id", { length: 64 }).primaryKey(), // hash of the model and the text
+  /** 1 = a line of an invoice has this text, 2 = a product of the ERP list, 3 = both. */
+  usedFor: int("usedFor").default(1).notNull(),
   model: varchar("model", { length: 80 }).notNull(), // vectors of different models can't be compared
   content: text("content").notNull(),
   vector: text("vector").notNull(),             // written as a BLOB: one signed byte per number
   createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/** A payment that a person entered. The ledger, the balances and the date for the withheld tax follow from it. */
+export const payments = mysqlTable("payments", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  invoiceId: int("invoiceId").notNull(),
+  paidOn: varchar("paidOn", { length: 10 }).notNull(),      // 2026-12-10
+  cents: int("cents").notNull(),
+  how: varchar("how", { length: 8 }).default("bank").notNull(), // bank | cash
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
+/** What a person decided about an item of a supplier: the kind of expense, and the group for the carbon estimate. */
+export const itemChoices = mysqlTable("itemChoices", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  supplierKey: varchar("supplierKey", { length: 80 }).notNull(), // VAT number, or the name without accents
+  itemKey: varchar("itemKey", { length: 255 }).notNull(),   // the description without accents, or the code
+  itemText: text("itemText"),
+  expense: varchar("expense", { length: 24 }),              // KindId of shared/kinds.ts
+  carbon: varchar("carbon", { length: 24 }),                // GroupId of shared/carbon.ts, or "none"
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+});
+
+/** Settings of the ledger, the carbon estimate and the payment pages, and the last statement of each supplier. */
+export const bookSettings = mysqlTable("bookSettings", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull(),
+  topic: varchar("topic", { length: 120 }).notNull(),
+  valueJson: text("valueJson").notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 });
 
 export type BenchRun = typeof benchRuns.$inferSelect;

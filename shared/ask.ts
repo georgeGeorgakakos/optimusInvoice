@@ -58,7 +58,7 @@ const L = "(?<!\\p{L})", R = "(?!\\p{L})", has = (s: string) => new RegExp(`${L}
 const CANNOT: [RegExp, string][] = [
     [has("except|excluding(?! vat)|other than|apart from|εκτοσ"), "It can't leave out a supplier or product. The answer can be about exactly the one you wanted to leave out."],
     [has("percent(?:age)?|share of|proportion|ποσοστο|μεριδιο|τοισ εκατο"), "It can't calculate percentages. It shows amounts."],
-    [has("owe|owed|unpaid|not (?:yet )?paid|due|overdue|χρωστ\\p{L}*|οφειλ\\p{L}*|απληρωτ\\p{L}*|ληγουν|ληξιπροθεσμ\\p{L}*|δεν (?:εχουν |εχει |εχουμε )?πληρω\\p{L}*"), "It doesn't know which invoices are paid, or when they are due."],
+    [has("owe|owed|unpaid|not (?:yet )?paid|due|overdue|χρωστ\\p{L}*|οφειλ\\p{L}*|απληρωτ\\p{L}*|ληγουν|ληξιπροθεσμ\\p{L}*|δεν (?:εχουν |εχει |εχουμε )?πληρω\\p{L}*"), "What you owe, and when it is due, is on the page Payments. It is not calculated here."],
     [has("compared?|versus|vs|συγκρ\\p{L}*|σε σχεση με"), "It can't compare two periods or suppliers in one answer. Ask by month or by supplier, or ask twice."],
     [has("(?:per|by|each|every) (?:week|day|quarter|year)|weekly|daily|quarterly|yearly|(?:ανα|καθε) (?:εβδομαδα|ημερα|μερα|τριμηνο|ετοσ|χρονο)"), "It can only divide time by month."],
     [has("why|γιατι"), "It can't explain why something happened. It shows the numbers."],

@@ -6,7 +6,7 @@
  */
 import { BY, fold, type Plan } from "@shared/ask";
 
-export interface AskLine { code: string | null; description: string | null; erpCode: string | null; quantity: number | null; price: number | null; amount: number | null }
+export interface AskLine { code: string | null; description: string | null; erpCode: string | null; unit?: string | null; quantity: number | null; price: number | null; amount: number | null }
 export interface AskInvoice {
     id: number; /** Null for an invoice of another location. */ link: number | null; key: string | null; number: string | null; date: string | null; supplier: string | null; location: string | null;
     net: number | null; vat: number | null; total: number | null; currency: string; credit: boolean; approved: boolean; arrived: string; lines: AskLine[];

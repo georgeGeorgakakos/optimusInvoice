@@ -1,0 +1,38 @@
+import { CARD, Chip, Empty, FIELD, NUM, TD, TH, Waiting } from "@/components/books/parts";
+import { Button } from "@/components/ui/button";
+import { trpc } from "@/lib/trpc";
+import { useState } from "react";
+import { CartesianGrid, ReferenceLine, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis } from "recharts";
+import { toast } from "sonner";
+import { Link, useLocation } from "wouter";
+import { Bar, day, euro, Excel, Figure, GRID, How, Label, MonthPick, number, PlacePick, SOFT, Tip } from "./shared";
+
+const WHY = { amount: "Amount", twice: "Same invoice twice", split: "Divided?", price: "Price", first: "New supplier" };
+export default function Unusual() {
+    const [f, setF] = useState<{ month?: string; location: string }>({ location: "" }), u = trpc.useUtils(), [, go] = useLocation(), q = trpc.analytics.unusual.useQuery({ month: f.month, location: f.location || undefined }, { placeholderData: p => p }), d = q.data;
+    const decide = trpc.analytics.decide.useMutation({ onSettled: () => { void u.analytics.unusual.invalidate(); }, onError: e => { toast.error(e.message); } });
+    if (!d) return <Waiting of={q} />;
+    if (!d.data) return <Empty title="No approved invoice yet" />;
+    const x = d.data, open = x.found.filter(r => !r.fine), done = x.found.filter(r => r.fine), odd = new Set(open.flatMap(r => r.invoices.map(i => i.id))), points = x.points.map(p => ({ ...p, t: Number(p.date.slice(8, 10)), y: Math.max(1 / 16, Math.min(16, p.ratio)) })), lo = Math.min(0.4, ...points.map(p => p.y * 0.85)), hi = Math.max(2.5, ...points.map(p => p.y * 1.2));
+    const table = (rows: typeof open, fine: boolean) => <div className="overflow-x-auto"><table className="w-full min-w-[44rem]"><thead className="border-b"><tr><th scope="col" className={TH}>Invoice</th><th scope="col" className={TH}>Location</th><th scope="col" className={TH}>Why</th><th scope="col" className={TH}><span className="sr-only">Decide</span></th></tr></thead><tbody className="divide-y">{rows.map(r => <tr key={r.id}>
+        <td className={TD}>{r.invoices.map(i => <span key={i.id} className="block">{i.link ? <Link className="underline underline-offset-4" href={`/invoices/${i.link}`}>{i.supplier} {i.number}</Link> : `${i.supplier} ${i.number ?? ""}`}<span className="text-slate-600">, {day(i.date)}, {euro(i.net, 2)}</span></span>)}</td><td className={TD}>{[...new Set(r.invoices.map(i => i.location))].join(", ")}</td><td className={TD}><Chip tone="look">{WHY[r.why]}</Chip><span className="mt-1 block">{r.says}</span></td>
+        <td className={`${TD} ${NUM}`}><Button size="sm" variant="outline" disabled={decide.isPending} onClick={() => decide.mutate({ id: r.id, fine: !fine })}>{fine ? "Check again" : "It’s fine"}</Button></td></tr>)}</tbody></table></div>;
+    return (
+        <div className="space-y-5" data-testid="unusual">
+            <Bar d={d} action={<Excel name={`unusual-${d.month}`} heads={["Invoices", "Locations", "Reason", "Details", "Checked"]} rows={x.found.map(r => [r.invoices.map(i => `${i.supplier} ${i.number ?? ""}`).join(" | "), [...new Set(r.invoices.map(i => i.location))].join(", "), WHY[r.why], r.says, r.fine ? "fine" : ""])} />}><MonthPick d={d} set={month => setF(s => ({ ...s, month }))} /><PlacePick d={d} value={f.location} set={location => setF(s => ({ ...s, location }))} /><Limit limit={d.limit} /></Bar>
+            <section className={`${CARD} space-y-4`}><Figure value={open.length ? `${open.length} to check` : "Nothing unusual"}>among {x.checked} invoice{x.checked === 1 ? "" : "s"}. Unusual does not mean wrong. The app gives the reason, and a person decides.</Figure>
+                {points.length > 0 ? <div><p className="mb-1 text-xs text-slate-600">Amount compared with the usual amount of the supplier</p><div className="h-64" role="img" aria-label={`${points.length} invoices, ${points.filter(p => p.odd).length} far from the usual amount`}><ResponsiveContainer><ScatterChart margin={{ top: 8, right: 16, left: 0, bottom: 0 }}><CartesianGrid vertical={false} stroke={GRID} /><XAxis type="number" dataKey="t" domain={[1, 31]} ticks={[1, 5, 10, 15, 20, 25, 30]} tick={{ fontSize: 12, fill: SOFT }} tickLine={false} axisLine={{ stroke: GRID }} /><YAxis type="number" dataKey="y" scale="log" domain={[lo, hi]} ticks={[1 / 16, 1 / 8, 1 / 4, 1 / 2, 1, 2, 4, 8, 16].filter(t => t > lo && t < hi)} interval={0} tickFormatter={v => (v === 1 ? "usual" : v < 1 ? `1/${Math.round(1 / v)}` : `${v}×`)} width={52} tick={{ fontSize: 12, fill: SOFT }} tickLine={false} axisLine={false} allowDataOverflow />
+                    <ReferenceLine y={1} stroke="#94a3b8" /><Tooltip cursor={false} content={({ active, payload }) => { const p = payload?.[0]?.payload; return active && p ? <Tip title={`${p.supplier} ${p.number ?? ""}`} rows={[["Date", day(p.date)], ["Location", p.location], ["Amount", euro(p.net, 2)], ["Compared with usual", `${number(p.ratio)}×`]]} /> : null; }} />
+                    <Scatter data={points} isAnimationActive={false} onClick={(p: any) => p?.link && go(`/invoices/${p.link}`)} shape={(p: any) => odd.has(p.payload.id) ? <path transform={`translate(${p.cx},${p.cy})`} d="M0-8L8 0L0 8L-8 0z" fill="#c2410c" stroke="#fff" strokeWidth="1.5" className="cursor-pointer" /> : <circle cx={p.cx} cy={p.cy} r={4.5} fill="#64748b" fillOpacity={0.7} stroke="#fff" />} /></ScatterChart></ResponsiveContainer></div>
+                    <p className="flex flex-wrap gap-x-5 text-xs text-slate-600"><span><svg width="12" height="12" viewBox="-8 -8 16 16" className="mr-1 inline"><path d="M0-8L8 0L0 8L-8 0z" fill="#c2410c" /></svg>to check, for any reason</span><span><svg width="12" height="12" viewBox="-8 -8 16 16" className="mr-1 inline"><circle r="6" fill="#64748b" /></svg>usual</span></p></div>
+                    : <p className="text-slate-600">No supplier of this month has four other invoices yet, so amounts can’t be compared. The other checks still run.</p>}</section>
+            {open.length > 0 && <section className="rounded-xl border bg-white">{table(open, false)}</section>}
+            {done.length > 0 && <details className="rounded-xl border bg-white"><summary className="cursor-pointer px-5 py-3 font-medium">Checked and fine: {done.length}</summary>{table(done, true)}</details>}
+            <How to="Which invoices are unusual?"><p>The amount is compared with the median of the supplier’s other invoices, at all locations. The distance is measured with the median absolute deviation, so single large invoices don’t hide others. It must be over 3,5 and the amount at least 1,5 times as high or as low.</p><p>The same is done with the price of each product. Other checks: the same supplier, number and date twice, several invoices within three days just below your approval limit, and a large first invoice of a new supplier.</p></How>
+        </div>
+    );
+}
+function Limit({ limit }: { limit: number | null }) {
+    const [v, setV] = useState(limit === null ? "" : String(limit)), u = trpc.useUtils(), save = trpc.analytics.saveLimit.useMutation({ onSuccess: () => { toast.success("Saved"); void u.analytics.unusual.invalidate(); }, onError: () => { toast.error("The limit must be an amount above 0."); } }), n = v.trim() === "" ? null : Number(v.replace(/\.(?=\d{3}\b)/g, "").replace(",", "."));
+    return <form className="flex items-end gap-2" onSubmit={e => { e.preventDefault(); save.mutate({ limit: n }); }}><Label text="Second approval from €"><input inputMode="decimal" placeholder="no limit" className={`${FIELD} w-32`} value={v} onChange={e => setV(e.target.value)} /></Label>{n !== limit && <Button variant="outline" disabled={save.isPending}>Save</Button>}</form>;
+}

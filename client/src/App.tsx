@@ -26,6 +26,10 @@ import Ask from "./pages/Ask";
 import CheckInvoice from "./pages/CheckInvoice";
 import TestBench from "./pages/TestBench";
 import Accuracy from "./pages/Accuracy";
+import Ledger from "./pages/Ledger";
+import Payments from "./pages/Payments";
+import Carbon from "./pages/Carbon";
+import Analytics from "./pages/Analytics";
 
 function Router() {
     return (
@@ -43,6 +47,10 @@ function Router() {
             <Route path={"/knowledge-base"} component={KnowledgeBase} />
             <Route path={"/test-bench"} component={TestBench} />
             <Route path={"/ask"} component={Ask} />
+            <Route path={"/ledger"} component={Ledger} />
+            <Route path={"/payments"} component={Payments} />
+            <Route path={"/carbon"} component={Carbon} />
+            <Route path={"/analytics"} component={Analytics} />
             <Route path={"/accuracy"} component={Accuracy} />
             <Route path={"/configuration"} component={Configuration} />
             <Route path={"/approvals"} component={Approvals} />

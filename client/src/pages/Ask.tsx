@@ -66,7 +66,7 @@ function About({ reply, onAsk }: { reply: Exclude<Reply, { kind: "answer" }>; on
             <h2 className="text-xl font-semibold" aria-live="polite">{gr ? (help ? "Απαντώ σε ερωτήσεις για τα τιμολόγιά σας" : "Αυτό δεν μοιάζει με ερώτηση για τιμολόγια") : help ? "I answer questions about your invoices" : "This doesn't look like a question about invoices"}</h2>
             <div><p>{gr ? "Μπορώ να υπολογίσω:" : "I can calculate:"}</p><ul className="mt-1 list-disc space-y-1 pl-5">{can.map(c => <li key={c}>{c}</li>)}</ul></div>
             <div className="space-y-2"><p>{gr ? "Δοκιμάστε:" : "Try:"}</p><div className="flex flex-wrap gap-2">{examples.map(x => <Button key={x} type="button" variant="outline" size="sm" className="h-auto min-h-9 max-w-full shrink whitespace-normal text-left" onClick={() => onAsk(x)}>{x}</Button>)}</div></div>
-            <p className="text-slate-600">{gr ? "Δεν γνωρίζω τι έχει πληρωθεί ή πότε λήγει, ούτε γιατί άλλαξε κάτι. Για να βρείτε ένα τιμολόγιο, πατήστε Ctrl+K." : "I don't know what is paid or due, or why something changed. To find one invoice, press Ctrl+K."}</p>
+            <p className="text-slate-600">{gr ? "Τι χρωστάτε και πότε λήγει το βλέπετε στη σελίδα Payments. Δεν γνωρίζω γιατί άλλαξε κάτι. Για να βρείτε ένα τιμολόγιο, πατήστε Ctrl+K." : "What you owe, and when it is due, is on the page Payments. I don't know why something changed. To find one invoice, press Ctrl+K."}</p>
         </section>
     );
 }

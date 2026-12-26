@@ -10,8 +10,11 @@ import {
     invoiceLineItems, invoices, productMappings, suppliers, transformationRules,
     type Invoice, type InvoiceLineItem,
 } from "../drizzle/schema";
+import { fit } from "@shared/measures";
 import { getUserConfiguration } from "./invoiceDb";
+import { normaliseVat } from "./layoutTemplateRouter";
 import { addProduct, allProducts, chunks, database } from "./productListDb";
+import { chosenBefore, MeaningMatcher, merge, withEvidence } from "./productMeaning";
 import {
     applyRule, autoPick, DEFAULT_MATCH_SETTINGS, learnRules, Matcher, normCode, normText,
     type KnownPair, type MatchSettings, type Rule, type RuleType, type Suggestion,
@@ -29,6 +32,7 @@ export async function matchSettings(userId: number): Promise<MatchSettings> {
         minConfidence: num(s.minConfidenceToShow, d.minConfidence),
         maxSuggestions: Math.max(1, num(s.maxSuggestionsPerItem, d.maxSuggestions)),
         methods: Array.isArray(s.matchingMethods) ? s.matchingMethods : d.methods,
+        meaning: s.matchByMeaning !== false,
         learn: s.autoLearn !== false,
         learnAfter: Math.max(2, num(s.learnAfterN, d.learnAfter)),
     };
@@ -142,10 +146,61 @@ export async function suggestForLine(lineItemId: number, userId: number) {
     const { line, inv } = await lineWithInvoice(lineItemId);
     const [supplierId, list, settings] = await Promise.all([supplierOfInvoice(inv), allProducts(), matchSettings(userId)]);
     const { known, rules } = await loadSupplier(supplierId);
-    return {
-        products: list.length,
-        matches: new Matcher(list).match({ code: line.supplierCode, description: line.description }, known, rules, settings),
-    };
+    let matches = new Matcher(list).match({ code: line.supplierCode, description: line.description }, known, rules, settings), meaning: "ready" | "waiting" | "off" = "off";
+    if (settings.meaning) try {
+        const more = await new MeaningMatcher(list, await chosenBefore()).suggest(asked(line), await vatOfSupplier(supplierId));
+        meaning = more.ready ? "ready" : "waiting";
+        matches = merge(matches, more.list.filter(s => s.confidence >= settings.minConfidence), settings.maxSuggestions);
+    } catch (e: any) { meaning = "waiting"; console.warn(`[Matching] meaning: ${e?.message ?? e}`); }       // the other suggestions stay
+    return { products: list.length, meaning, matches: await withEvidence(asked(line), matches) };
+}
+
+const asked = (l: InvoiceLineItem) => ({ code: l.supplierCode, description: l.description, unitPrice: l.unitPrice });
+
+async function vatOfSupplier(id: number | null): Promise<string | null> {
+    const [s] = id ? await (await database()).select().from(suppliers).where(eq(suppliers.id, id)).limit(1) : [];
+    return normaliseVat(s?.taxId) || null;
+}
+
+/** For waiting lines without a good suggestion: the best product by meaning. Asked after the page is shown, because it takes longer. */
+export async function meaningForWaiting(userId: number, lineIds: number[]) {
+    const settings = await matchSettings(userId), out: Record<number, Suggestion> = {};
+    if (!settings.meaning || !lineIds.length) return { ready: true, best: out };
+    const db = await database(), rows = await db.select().from(invoiceLineItems).where(inArray(invoiceLineItems.id, lineIds.slice(0, 40)));
+    const invs = rows.length ? await db.select().from(invoices).where(inArray(invoices.id, [...new Set(rows.map(r => r.invoiceId))])) : [];
+    const sup = new Map((await db.select().from(suppliers)).map(s => [s.id, normaliseVat(s.taxId) || null])), of = new Map(invs.map(i => [i.id, i.supplierId]));
+    const matcher = new MeaningMatcher(await allProducts(), await chosenBefore());
+    let ready = true;
+    for (const l of rows) {
+        const got = await matcher.suggest(asked(l), sup.get(of.get(l.invoiceId) ?? 0) ?? null), [best] = got.list;
+        ready &&= got.ready;
+        if (best && best.confidence >= Math.max(50, settings.minConfidence)) [out[l.id]] = await withEvidence(asked(l), [best]);
+    }
+    return { ready, best: out };
+}
+
+/**
+ * How often is the right product found? Each remembered choice is hidden in turn, and the app
+ * has to find it again: by words and codes, then also by meaning, then also with the other locations.
+ */
+export async function measureMatching(userId: number, limit = 200) {
+    const db = await database(), list = await allProducts(), settings = { ...(await matchSettings(userId)), minConfidence: 0, maxSuggestions: 3 };
+    const codes = new Set(list.filter(p => p.active !== 0).map(p => normCode(p.erpCode))), all = await db.select().from(productMappings).orderBy(desc(productMappings.updatedAt));
+    const usable = all.filter(m => codes.has(normCode(m.erpCode)) && normText(m.description)), tested = usable.slice(0, limit), chosen = await chosenBefore();
+    const matcher = new Matcher(list), meaning = new MeaningMatcher(list, chosen), vats = new Map((await db.select().from(suppliers)).map(s => [s.id, normaliseVat(s.taxId) || null]));
+    const ways = ["words", "meaning", "locations"] as const, result = Object.fromEntries(ways.map(w => [w, { first: 0, three: 0 }])) as Record<(typeof ways)[number], { first: number; three: number }>;
+    const missed: { description: string; right: string; found: string | null }[] = [], t0 = Date.now();
+    let ready = true;
+    for (const m of tested) {
+        const rest = all.filter(x => x.supplierId === m.supplierId && x.id !== m.id), rules = settings.learn ? learnRules(rest, codes, settings.learnAfter) : [], line = { code: m.supplierCode, description: m.description };
+        const words = matcher.match(line, rest, rules, settings), own = await meaning.suggest(line, vats.get(m.supplierId) ?? null, { skip: m.id, others: false });
+        if (!own.ready) { ready = false; break; }
+        const shared = await meaning.suggest(line, vats.get(m.supplierId) ?? null, { skip: m.id });
+        const answers = { words, meaning: merge(words, own.list, 3), locations: merge(words, shared.list, 3) }, right = normCode(m.erpCode);
+        for (const w of ways) { if (normCode(answers[w][0]?.erpCode) === right) result[w].first++; if (answers[w].some(s => normCode(s.erpCode) === right)) result[w].three++; }
+        if (normCode(answers.locations[0]?.erpCode) !== right && missed.length < 20) missed.push({ description: m.description!, right: m.erpCode, found: answers.locations[0]?.erpCode ?? null });
+    }
+    return { ready, tested: ready ? tested.length : 0, choices: all.length, products: list.length, elsewhere: chosen.filter(c => c.place).length, result, missed, seconds: Math.round((Date.now() - t0) / 100) / 10 };
 }
 
 async function waitingLines(supplierId?: number) {
@@ -184,6 +239,8 @@ export async function rematchWaiting(userId: number, supplierId?: number): Promi
     return { matched, waiting: all - matched };
 }
 
+const sized = (asked: string | null, s?: Suggestion): Suggestion | null => { if (!s) return null; const f = fit(asked, s.description); return { ...s, fits: f.fits, differs: f.differs }; };
+
 /** The waiting lines, one row per supplier and code, each with the best suggestion. */
 export async function waitingGroups(userId: number, limit = 200) {
     const db = await database();
@@ -208,7 +265,7 @@ export async function waitingGroups(userId: number, limit = 200) {
             rows.push({
                 lineItemId: l.id, invoiceId: l.invoiceId, supplierCode: l.supplierCode ?? "", description: l.description ?? "",
                 supplierName: (s && names.get(s)) || "", count: rest.length + 1,
-                best: matcher.match({ code: l.supplierCode, description: l.description }, known, rules, settings)[0] ?? null,
+                best: sized(l.description, matcher.match({ code: l.supplierCode, description: l.description }, known, rules, settings)[0]),
             });
     }
     rows.sort((a, b) => b.count - a.count);

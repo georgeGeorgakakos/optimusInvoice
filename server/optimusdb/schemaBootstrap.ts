@@ -51,6 +51,9 @@ export const APP_TABLES: MySqlTable[] = [
     schema.benchRuns,
     schema.benchReadings,
     schema.searchVectors,
+    schema.payments,
+    schema.itemChoices,
+    schema.bookSettings,
 ];
 
 /** Secondary indexes worth having on SQLite (queue claim, per-user lists, joins). */
@@ -61,6 +64,9 @@ const INDEXES: Record<string, string[][]> = {
     transformationRules: [["supplierId"]],
     notifications: [["userId", "read"]],
     approvals: [["invoiceId"], ["status"]],
+    payments: [["userId", "invoiceId"]],
+    itemChoices: [["userId", "supplierKey"]],
+    bookSettings: [["userId", "topic"]],
 };
 
 /** Conflict targets for INSERT … ON DUPLICATE KEY UPDATE translation. */

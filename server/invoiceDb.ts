@@ -9,6 +9,7 @@ import {
     configuration,
     notifications,
     approvals,
+    payments,
     users,
     InsertInvoice,
     InsertInvoiceLineItem,
@@ -157,6 +158,8 @@ export async function deleteInvoiceById(id: number) {
     const db = await getDb();
     if (!db) return;
 
+    // The number of a deleted invoice can be used again: its payments must not go to the next one.
+    await db.delete(payments).where(eq(payments.invoiceId, id));
     await db.delete(invoices).where(eq(invoices.id, id));
 }
 

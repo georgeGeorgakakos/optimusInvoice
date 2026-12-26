@@ -240,20 +240,23 @@ export async function approveAndShare(invoiceId: number, approvedBy: string | nu
 
 const waiting = and(isNotNull(invoices.approvedAt), isNull(invoices.sharedAt));
 
-async function sendWaiting(site: Site): Promise<void> {
+async function sendWaiting(site: Site): Promise<number> {
     const db = await getDb();
-    if (!db) return;
+    if (!db) return 0;
+    let sent = 0;
     const { getLineItemsByInvoiceId } = await import("./invoiceDb");
     for (const invoice of await db.select().from(invoices).where(waiting)) {
         try {
             await put(INVOICE_STORE, buildSharedInvoice(site, invoice, await getLineItemsByInvoiceId(invoice.id)));
             await db.update(invoices).set({ sharedAt: new Date(), shareError: null }).where(eq(invoices.id, invoice.id));
+            sent++;
             console.log(`[Locations] Shared invoice #${invoice.id}`);
         } catch (err: any) {
             console.warn(`[Locations] Invoice #${invoice.id} not shared yet: ${err.message}`);
             await db.update(invoices).set({ shareError: String(err.message) }).where(eq(invoices.id, invoice.id));
         }
     }
+    return sent;
 }
 
 async function nodeStatus(): Promise<{ peerId: string; connected: Set<string> }> {
@@ -303,9 +306,10 @@ export function syncNow(): Promise<void> {
             again = false;
             try {
                 await openStore();
-                await sendWaiting(site);
+                const sent = await sendWaiting(site);
                 await announce(site);
                 await (await import("./sharedKnowledge")).sendKnowledge(site);
+                await (await import("./workTotals")).sendWorkTotals(site, sent > 0);
             } catch (err: any) {
                 console.warn(`[Locations] ${err.message}`);
             }

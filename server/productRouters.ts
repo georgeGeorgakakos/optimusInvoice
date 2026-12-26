@@ -8,13 +8,16 @@ import { z } from "zod";
 import { invoiceLineItems, productMappings, suppliers, transformationRules } from "../drizzle/schema";
 import { protectedProcedure, router } from "./_core/trpc";
 import {
-    chooseProduct, listRules, matchSettings, rematchWaiting, resolveSupplier, saveMapping, suggestForLine, tryRule, waitingGroups,
+    chooseProduct, listRules, matchSettings, meaningForWaiting, measureMatching, rematchWaiting, resolveSupplier, saveMapping, suggestForLine, tryRule, waitingGroups,
 } from "./matchingDb";
 import {
     addDefaultList, addProduct, allProducts, bulkUpdate, database, deleteProducts, getCategories, listProducts,
     planImport, removeDefaultList, searchProducts, updateProduct, writeImport,
 } from "./productListDb";
 import { normCode, RULE_TYPES } from "./productMatching";
+import { similarLines } from "./productMeaning";
+import { meaning } from "./searchIndex";
+import { pricesBySupplier } from "./priceCompare";
 
 const id = z.number().int().positive();
 const ids = z.array(id).min(1).max(100_000);
@@ -116,6 +119,13 @@ export const erpModelRouter = router({
     removeDefault: protectedProcedure.mutation(() => say(async () => ({ removed: await removeDefaultList() }))),
 
     waiting: protectedProcedure.query(({ ctx }) => waitingGroups(ctx.user.id)),
+    /** Is the comparison by meaning ready, and if not, why. */
+    meaning: protectedProcedure.query(() => meaning()),
+    waitingByMeaning: protectedProcedure.input(z.object({ lineIds: z.array(id).max(40) })).query(({ input, ctx }) => say(() => meaningForWaiting(ctx.user.id, input.lineIds))),
+    measure: protectedProcedure.mutation(({ ctx }) => say(() => measureMatching(ctx.user.id))),
+    /** What each supplier asks for the same product, over all locations. */
+    prices: protectedProcedure.query(({ ctx }) => say(() => pricesBySupplier(ctx.user.id))),
+    similarLines: protectedProcedure.input(z.object({ erpCode: z.string().max(128) })).query(({ input }) => say(async () => similarLines(input.erpCode, await allProducts()))),
     matchWaiting: protectedProcedure.mutation(({ ctx }) => say(() => rematchWaiting(ctx.user.id))),
     settings: protectedProcedure.query(({ ctx }) => matchSettings(ctx.user.id)),
 });

@@ -8,12 +8,14 @@
  *   same_code     the supplier prints our own code                          ≤ 95
  *   similar_code  one code contains the other, or one character differs     ≤ 85
  *   description   the words are alike                                       ≤ 85
+ *   elsewhere     the same item, chosen at another location (productMeaning.ts)  ≤ 88
+ *   meaning       other words with the same meaning (productMeaning.ts)      ≤ 89
  *
- * Alike is not the same: with the default limit (90) the last two are only ever
- * suggestions. Every result says why, in words a clerk can check.
+ * Alike is not the same: with the default limit (90) similar codes and descriptions are
+ * only ever suggestions. The last two are suggestions with any limit. Every result says why, in words a clerk can check.
  */
 
-export type MatchMethod = "known" | "rule" | "same_code" | "similar_code" | "description";
+export type MatchMethod = "known" | "rule" | "same_code" | "similar_code" | "description" | "meaning" | "elsewhere";
 
 export interface CatalogProduct {
     erpCode: string;
@@ -46,12 +48,19 @@ export interface Suggestion {
     reason: string;
     mappingId?: number;
     ruleId?: number;
+    /** Sizes that are the same, and those that are not (shared/measures.ts). */
+    fits?: string[];
+    differs?: { asked: string; has: string }[];
+    /** The price on this invoice beside what was paid before. */
+    price?: "usual" | "higher" | "lower" | null;
 }
 export interface MatchSettings {
     autoAccept: number;
     minConfidence: number;
     maxSuggestions: number;
     methods: string[];
+    /** Also suggest by meaning, and what other locations chose. */
+    meaning: boolean;
     /** Remember choices and learn from them. */
     learn: boolean;
     /** Different products a rule must explain before it is used. */
@@ -59,7 +68,7 @@ export interface MatchSettings {
 }
 export const DEFAULT_MATCH_SETTINGS: MatchSettings = {
     autoAccept: 90, minConfidence: 30, maxSuggestions: 5,
-    methods: ["exact", "fuzzy", "tfidf", "pattern"], learn: true, learnAfter: 3,
+    methods: ["exact", "fuzzy", "tfidf", "pattern"], meaning: true, learn: true, learnAfter: 3,
 };
 
 // ── Text ────────────────────────────────────────────────────────────────────
@@ -315,5 +324,6 @@ export class Matcher {
 /** The one to accept without asking, or null. Two equally good answers are a question. */
 export function autoPick(s: Suggestion[], settings: MatchSettings): Suggestion | null {
     const [a, b] = s;
-    return a && a.confidence >= settings.autoAccept && (!b || b.confidence < a.confidence) ? a : null;
+    // To mean the same is no proof, and neither is the choice of somebody else.
+    return a && a.method !== "meaning" && a.method !== "elsewhere" && a.confidence >= settings.autoAccept && (!b || b.confidence < a.confidence) ? a : null;
 }

@@ -11,6 +11,7 @@ import { serveStatic, setupVite } from "./vite";
 // (see end of startServer). Decouples invoice extraction from the request
 // lifecycle so work survives browser-close / navigation and batch is possible.
 import { startBenchRunner } from "../benchDb";
+import { startDueDates } from "../dueDates";
 import { startSearchIndex } from "../searchIndex";
 import { startQueueWorker } from "../queueWorker";
 import { startLocationSync } from "../sharedInvoices";
@@ -100,6 +101,7 @@ async function startServer() {
     // Test bench: reads checked invoices with every engine while the queue is empty.
     startBenchRunner();
     startSearchIndex();
+    startDueDates();
 
     // Shares approved invoices with other locations (only when SITE_ID is set).
     startLocationSync();

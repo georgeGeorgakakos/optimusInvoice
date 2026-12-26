@@ -4,13 +4,15 @@
  * and how matching decides. The parts are in components/products/.
  */
 import DashboardLayout from "@/components/DashboardLayout";
+import ComparePrices from "@/components/products/ComparePrices";
+import HowWell from "@/components/products/HowWell";
 import MatchSettings from "@/components/products/MatchSettings";
 import ProductsTable from "@/components/products/ProductsTable";
 import WaitingLines from "@/components/products/WaitingLines";
 import { trpc } from "@/lib/trpc";
 import { useLocation, useSearch } from "wouter";
 
-const TABS = [["products", "Products"], ["waiting", "Waiting lines"], ["settings", "Matching settings"]] as const;
+const TABS = [["products", "Products"], ["waiting", "Waiting lines"], ["prices", "Compare prices"], ["measure", "How well it works"], ["settings", "Matching settings"]] as const;
 
 export default function ErpDataModel() {
     const [, go] = useLocation();
@@ -44,11 +46,11 @@ export default function ErpDataModel() {
                     ))}
                 </dl>
 
-                <nav className="flex gap-1 border-b" aria-label="ERP Products">
+                <nav className="flex gap-1 overflow-x-auto border-b" aria-label="ERP Products">
                     {TABS.map(([key, label]) => (
                         <button key={key} type="button" aria-current={tab === key ? "page" : undefined}
                             onClick={() => go(key === "products" ? "/erp-model" : `/erp-model?tab=${key}`)}
-                            className={`-mb-px border-b-2 px-4 py-2 text-sm font-medium ${tab === key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
+                            className={`shrink-0 border-b-2 px-4 py-2 text-sm font-medium ${tab === key ? "border-primary text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"}`}>
                             {label}
                             {key === "waiting" && !!waiting?.total && (
                                 <span className="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs text-amber-900">{waiting.total}</span>
@@ -57,7 +59,7 @@ export default function ErpDataModel() {
                     ))}
                 </nav>
 
-                {tab === "waiting" ? <WaitingLines /> : tab === "settings" ? <MatchSettings /> : <ProductsTable />}
+                {tab === "waiting" ? <WaitingLines /> : tab === "prices" ? <ComparePrices /> : tab === "measure" ? <HowWell /> : tab === "settings" ? <MatchSettings /> : <ProductsTable />}
             </div>
         </DashboardLayout>
     );

@@ -3,6 +3,8 @@ import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
 import { CheckCircle2, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
+import { NoMeaning } from "@/components/books/parts";
+import Evidence from "./Evidence";
 import ProductPicker from "./ProductPicker";
 import { useProductsChanged } from "./ProductsTable";
 
@@ -30,6 +32,9 @@ export default function WaitingLines() {
         onSuccess: r => { toast.success(r.matched ? `${r.matched} lines matched` : "No line could be matched with certainty", { description: `${r.waiting} still waiting` }); },
         onError: e => { toast.error(e.message); }, onSettled: changed,
     });
+    // Lines without a good suggestion are also compared by meaning. That takes longer, so the list is shown first.
+    const weak = (data?.rows ?? []).filter(r => !r.best || r.best.confidence < 75).slice(0, 40).map(r => r.lineItemId);
+    const meaning = trpc.erpModel.waitingByMeaning.useQuery({ lineIds: weak }, { enabled: weak.length > 0, staleTime: 60000, retry: false });
     if (isLoading || error) return <p className="py-10 text-center text-sm text-muted-foreground">{error?.message ?? "Loading…"}</p>;
     if (!data?.rows.length)
         return (
@@ -49,7 +54,9 @@ export default function WaitingLines() {
                 </Button>
             </div>
             <ul className="divide-y rounded-xl border bg-card">
-                {data.rows.map(r => (
+                {data.rows.map(row => {
+                    const near = meaning.data?.best[row.lineItemId], r = near && near.confidence > (row.best?.confidence ?? 0) ? { ...row, best: near } : row;
+                    return (
                     <li key={r.lineItemId} className="grid items-center gap-3 px-4 py-3 md:grid-cols-[1fr_minmax(0,20rem)_15rem]">
                         <div className="min-w-0">
                             <p className="text-sm font-medium">{r.supplierCode && <span className="mr-2 font-mono">{r.supplierCode}</span>}{r.description}</p>
@@ -62,12 +69,15 @@ export default function WaitingLines() {
                                 className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-left text-sm hover:border-emerald-500 disabled:opacity-60">
                                 <span className="font-mono font-medium">{r.best.erpCode}</span> <span className="text-emerald-900/80">{r.best.description}</span>
                                 <span className="block text-xs text-emerald-900/80">{r.best.confidence}%. {r.best.reason}</span>
+                                <Evidence of={r.best} />
                             </button>
-                        ) : <span className="text-sm text-muted-foreground">No similar product</span>}
+                        ) : <span className="text-sm text-muted-foreground">{meaning.isLoading && weak.includes(r.lineItemId) ? "Comparing by meaning…" : "No similar product"}</span>}
                         <ProductPicker label={`Product for ${r.supplierCode || r.description}`} onPick={erpCode => choose.mutate({ lineItemId: r.lineItemId, erpCode })} />
                     </li>
-                ))}
+                    );
+                })}
             </ul>
+            {meaning.data && !meaning.data.ready && <div className="text-sm"><NoMeaning what="Only codes and words are compared." /></div>}
             {data.more > 0 && <p className="text-sm text-muted-foreground">{data.more} more codes appear when these are done.</p>}
         </div>
     );
