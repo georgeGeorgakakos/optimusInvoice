@@ -9,9 +9,9 @@ Every framework, library, AI model and outside service, with its version, licenc
 
 | | |
 |---|---|
-| Entries in this guide | **88**, in 9 groups |
+| Entries in this guide | **90**, in 9 groups |
 | npm packages in `package.json` | **97**, of which **39 are not used** |
-| AI models | **10** |
+| AI models | **11** |
 | Must not be in a product for customers | **3** ([why](#before-you-give-it-to-a-customer)) |
 | To check first | **9** |
 
@@ -70,8 +70,9 @@ The **desktop app** has the same app and reading service in one Electron program
 | 6 | Or read the picture directly | Qwen3.5-4B or Qwen3-VL on llama.cpp | `qwen35_engine.py`, `qwen3vl_engine.py` |
 | 7 | Teach a layout | React, Framer Motion, pdfplumber | `client/src/components/studio/`, `layout_routes.py` |
 | 8 | Find the ERP product | Own code, no library | `server/productMatching.ts`, `matchingDb.ts` |
-| 9 | Send to the ERP | axios, SoftOne | `server/softoneClient.ts` |
-| 10 | Share with other locations | OptimusDB | `server/sharedInvoices.ts`, `sharedKnowledge.ts` |
+| 9 | Search by meaning | bge-m3 on llama.cpp, sqlite-vec in OptimusDB | `embeddings.py`, `server/searchIndex.ts` |
+| 10 | Send to the ERP | axios, SoftOne | `server/softoneClient.ts` |
+| 11 | Share with other locations | OptimusDB | `server/sharedInvoices.ts`, `sharedKnowledge.ts` |
 
 ## Before you give it to a customer
 
@@ -181,7 +182,7 @@ Node.js: API, queue, matching, ERP. **11 entries.**
 
 ## Database and storage
 
-Where invoices, rules and files are kept. **5 entries.**
+Where invoices, rules and files are kept. **6 entries.**
 
 <details>
 <summary><b>Show the table</b></summary>
@@ -189,6 +190,7 @@ Where invoices, rules and files are kept. **5 entries.**
 | Name | Version | Licence | What it does here | Where | For customers |
 |---|---|---|---|---|---|
 | [**OptimusDB**](https://github.com/georgeGeorgakakos) | latest | own project | Main database, and the exchange between locations: approved invoices, templates, knowledge | server/optimusdb/, sharedInvoices.ts, sharedKnowledge.ts, docker-compose.yml | ✅ Yes |
+| [**sqlite-vec**](https://github.com/asg017/sqlite-vec) | 0.1.6, part of the OptimusDB image | MIT or Apache-2.0 | Compares vectors inside OptimusDB, for the search by meaning | server/searchIndex.ts, table oi_searchVectors | ✅ Yes |
 | [**Drizzle ORM**](https://orm.drizzle.team) | 0.44.6 | Apache-2.0 | Tables and queries. The same code runs on OptimusDB, MySQL and SQLite | drizzle/schema.ts, server/*Db.ts | ✅ Yes |
 | [**MySQL**](https://www.mysql.com) *(optional)* | 8.0 | GPL-2.0 | The other database, chosen with DB_BACKEND=mysql | docker-compose.yml, profile mysql | ✅ Yes [ⓘ](#before-you-give-it-to-a-customer) |
 | [**mysql2**](https://github.com/sidorares/node-mysql2) *(optional)* | 3.15.1 | MIT | Connection to MySQL, and moving old data to OptimusDB | server/db.ts, scripts/migrate-mysql-to-optimusdb.ts | ✅ Yes |
@@ -242,7 +244,7 @@ One container for each family of models. **9 entries.**
 
 ## AI models
 
-Files that are downloaded, not code. **10 entries.**
+Files that are downloaded, not code. **11 entries.**
 
 <details>
 <summary><b>Show the table</b></summary>
@@ -252,6 +254,7 @@ Files that are downloaded, not code. **10 entries.**
 | [**Qwen3.5-4B**](https://huggingface.co/Qwen/Qwen3.5-4B) | Q4_K_M GGUF | Apache-2.0 | Reads text and pictures. Suggests fields in Template Studio. The recommended model | container qwen35, desktop add-on | ✅ Yes |
 | [**Qwen3-VL-8B-Instruct**](https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct) *(optional)* | Q4_K_M GGUF | Apache-2.0 | Reads pictures of invoices. Larger and slower | container qwen3vl | ✅ Yes |
 | [**Qwen2.5-3B-Instruct**](https://huggingface.co/Qwen/Qwen2.5-3B-Instruct) | Q4_K_M GGUF | Qwen Research | Turns OCR text into invoice fields. The standard text model of the Docker version | semantic_extractor.py (container vlm), desktop add-on | ❌ No [ⓘ](#before-you-give-it-to-a-customer) |
+| [**bge-m3**](https://huggingface.co/BAAI/bge-m3) | Q4_K_M GGUF | MIT | Turns product descriptions into vectors, for the search by meaning. More than 100 languages | embeddings.py (container vlm) | ✅ Yes |
 | [**Other text models**](https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF) *(optional)* | Q4_K_M GGUF | Apache-2.0, MIT, Llama 3.2 | Can replace Qwen2.5-3B: qwen2.5:7b and mistral:7b (Apache-2.0), phi3.5:mini (MIT), llama3.2:3b (terms of Meta) | setting SEMANTIC_MODEL, semantic_extractor.py | ⚠️ Check [ⓘ](#before-you-give-it-to-a-customer) |
 | [**Qwen2.5-VL-3B-Instruct**](https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct) *(optional)* | full | Qwen Research | Older model that reads pictures | container qwen-vl | ❌ No [ⓘ](#before-you-give-it-to-a-customer) |
 | [**Gemma 3 4B**](https://huggingface.co/google/gemma-3-4b-it) *(optional)* | Q4_K_M GGUF | Gemma Terms of Use | Another model that reads pictures, first page only | container gemma-vl | ⚠️ Check [ⓘ](#before-you-give-it-to-a-customer) |

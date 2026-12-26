@@ -51,6 +51,7 @@ export const ITEMS = [
 
     // ── Database and storage ─────────────────────────────────────────────────
     { layer: "data", name: "OptimusDB", version: "latest", license: "own project", url: "https://github.com/georgeGeorgakakos", what: "Main database, and the exchange between locations: approved invoices, templates, knowledge", where: "server/optimusdb/, sharedInvoices.ts, sharedKnowledge.ts, docker-compose.yml" },
+    { layer: "data", name: "sqlite-vec", version: "0.1.6, part of the OptimusDB image", license: "MIT or Apache-2.0", url: "https://github.com/asg017/sqlite-vec", what: "Compares vectors inside OptimusDB, for the search by meaning", where: "server/searchIndex.ts, table oi_searchVectors" },
     { layer: "data", name: "Drizzle ORM", npm: ["drizzle-orm"], url: "https://orm.drizzle.team", what: "Tables and queries. The same code runs on OptimusDB, MySQL and SQLite", where: "drizzle/schema.ts, server/*Db.ts" },
     { layer: "data", name: "MySQL", version: "8.0", license: "GPL-2.0", url: "https://www.mysql.com", what: "The other database, chosen with DB_BACKEND=mysql", where: "docker-compose.yml, profile mysql", status: "optional", note: "separate" },
     { layer: "data", name: "mysql2", npm: ["mysql2"], url: "https://github.com/sidorares/node-mysql2", what: "Connection to MySQL, and moving old data to OptimusDB", where: "server/db.ts, scripts/migrate-mysql-to-optimusdb.ts", status: "optional" },
@@ -86,6 +87,7 @@ export const ITEMS = [
     { layer: "model", name: "Qwen3.5-4B", version: "Q4_K_M GGUF", license: "Apache-2.0", url: "https://huggingface.co/Qwen/Qwen3.5-4B", what: "Reads text and pictures. Suggests fields in Template Studio. The recommended model", where: "container qwen35, desktop add-on" },
     { layer: "model", name: "Qwen3-VL-8B-Instruct", version: "Q4_K_M GGUF", license: "Apache-2.0", url: "https://huggingface.co/Qwen/Qwen3-VL-8B-Instruct", what: "Reads pictures of invoices. Larger and slower", where: "container qwen3vl", status: "optional" },
     { layer: "model", name: "Qwen2.5-3B-Instruct", version: "Q4_K_M GGUF", license: "Qwen Research", url: "https://huggingface.co/Qwen/Qwen2.5-3B-Instruct", what: "Turns OCR text into invoice fields. The standard text model of the Docker version", where: "semantic_extractor.py (container vlm), desktop add-on", business: "no", note: "qwen25" },
+    { layer: "model", name: "bge-m3", version: "Q4_K_M GGUF", license: "MIT", url: "https://huggingface.co/BAAI/bge-m3", what: "Turns product descriptions into vectors, for the search by meaning. More than 100 languages", where: "embeddings.py (container vlm)" },
     { layer: "model", name: "Other text models", version: "Q4_K_M GGUF", license: "Apache-2.0, MIT, Llama 3.2", url: "https://huggingface.co/Qwen/Qwen2.5-7B-Instruct-GGUF", what: "Can replace Qwen2.5-3B: qwen2.5:7b and mistral:7b (Apache-2.0), phi3.5:mini (MIT), llama3.2:3b (terms of Meta)", where: "setting SEMANTIC_MODEL, semantic_extractor.py", status: "optional", business: "check", note: "text" },
     { layer: "model", name: "Qwen2.5-VL-3B-Instruct", version: "full", license: "Qwen Research", url: "https://huggingface.co/Qwen/Qwen2.5-VL-3B-Instruct", what: "Older model that reads pictures", where: "container qwen-vl", status: "optional", business: "no", note: "qwen25" },
     { layer: "model", name: "Gemma 3 4B", version: "Q4_K_M GGUF", license: "Gemma Terms of Use", url: "https://huggingface.co/google/gemma-3-4b-it", what: "Another model that reads pictures, first page only", where: "container gemma-vl", status: "optional", business: "check", note: "gemma" },
@@ -153,6 +155,7 @@ export const STEPS = [
     ["Or read the picture directly", "Qwen3.5-4B or Qwen3-VL on llama.cpp", "qwen35_engine.py, qwen3vl_engine.py"],
     ["Teach a layout", "React, Framer Motion, pdfplumber", "client/src/components/studio/, layout_routes.py"],
     ["Find the ERP product", "Own code, no library", "server/productMatching.ts, matchingDb.ts"],
+    ["Search by meaning", "bge-m3 on llama.cpp, sqlite-vec in OptimusDB", "embeddings.py, server/searchIndex.ts"],
     ["Send to the ERP", "axios, SoftOne", "server/softoneClient.ts"],
     ["Share with other locations", "OptimusDB", "server/sharedInvoices.ts, sharedKnowledge.ts"],
 ];

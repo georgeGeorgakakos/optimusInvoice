@@ -8,6 +8,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { trpc } from "@/lib/trpc";
+import { searchProblem, useInvoiceSearch, Why } from "@/lib/useInvoiceSearch";
 import { getProcessingTiming, fmtDuration, durationTone } from "@/lib/processingTime";
 import {
   FileText,
@@ -177,11 +178,16 @@ export default function InvoiceList() {
     return Array.from(set).sort((a, b) => a.localeCompare(b));
   }, [invoices]);
 
+  const found = useInvoiceSearch(search);
+  const reasons = useMemo(() => new Map((found.data?.results ?? []).flatMap(r => (r.id === null ? [] : [[r.id, r] as const]))), [found.data]);
+  const elsewhere = search.trim() ? (found.data?.results ?? []).filter(r => r.shared) : [];
+  const problem = found.error ? found.error.message : searchProblem(found.data);
+
   const filtered = useMemo(() => {
     if (!invoices) return [];
     const now = Date.now();
     const dayMs = 86400000;
-    return invoices.filter((inv: any) => {
+    const kept = invoices.filter((inv: any) => {
       // Tab filter (document type)
       if (activeTab !== "all") {
         const invType = inv.documentType || "invoice";
@@ -205,21 +211,14 @@ export default function InvoiceList() {
           if (created < now - 30 * dayMs) return false;
         }
       }
-      // Search filter (now also matches supplier + uploader name)
-      if (search) {
-        const s = search.toLowerCase();
-        return (
-            inv.pdfFileKey?.toLowerCase().includes(s) ||
-            inv.invoiceNumber?.toLowerCase().includes(s) ||
-            inv.status?.toLowerCase().includes(s) ||
-            inv.documentType?.toLowerCase().includes(s) ||
-            inv.supplierName?.toLowerCase().includes(s) ||
-            inv.uploaderName?.toLowerCase().includes(s)
-        );
-      }
       return true;
     });
-  }, [invoices, activeTab, search, statusFilter, dateFilter, supplierFilter]);
+    // The server searches in the lines, too, and sorts the best first.
+    if (!search.trim()) return kept;
+    if (!found.data) return [];
+    const byId = new Map(kept.map((i: any) => [i.id, i]));
+    return found.data.results.flatMap(r => (r.id !== null && byId.has(r.id) ? [byId.get(r.id)!] : []));
+  }, [invoices, activeTab, search, found.data, statusFilter, dateFilter, supplierFilter]);
 
   // Tab counts (unaffected by the filter bar — they reflect doc-type totals)
   const tabCounts = useMemo(() => {
@@ -609,12 +608,16 @@ export default function InvoiceList() {
           <div className="relative">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
             <Input
-                placeholder="Search by file, number, supplier, status, uploader..."
+                placeholder="Search product, number, supplier, ΑΦΜ, amount, date…"
+                aria-label="Search invoices"
+                maxLength={200}
                 value={search}
                 onChange={e => setSearch(e.target.value)}
-                className="pl-10 bg-white border-slate-200 h-10 text-sm"
+                className="pl-10 pr-10 bg-white border-slate-200 h-10 text-sm"
             />
+            {found.busy && <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-slate-400" />}
           </div>
+          {search.trim() && problem && <p role="status" className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-950">{problem}</p>}
 
           {/* Filter bar (collapsible) */}
           {showFilters && (
@@ -702,10 +705,12 @@ export default function InvoiceList() {
           )}
 
           {/* Invoice List */}
-          {isLoading ? (
+          {isLoading || (search.trim() && found.busy && !found.data) ? (
               <div className="flex items-center justify-center py-16">
                 <div className="animate-spin rounded-full h-7 w-7 border-2 border-blue-600 border-t-transparent"></div>
               </div>
+          ) : (!filtered || filtered.length === 0) && elsewhere.length > 0 ? (
+              <p className="rounded-xl border bg-white px-4 py-6 text-center text-sm text-muted-foreground">No matching invoice at this location{filtersActive ? " with these filters" : ""}.</p>
           ) : !filtered || filtered.length === 0 ? (
               <div className="text-center py-20 bg-card rounded-2xl border border-border">
                 <div
@@ -796,10 +801,11 @@ export default function InvoiceList() {
                             <p className="text-sm font-medium text-slate-800 truncate">
                               {displayName}
                             </p>
+                            {search.trim() && reasons.has(invoice.id) && <Why found={reasons.get(invoice.id)!} />}
                             <div className="flex items-center gap-2 mt-0.5 flex-wrap">
-                              {invoice.invoiceNumber && (
-                                  <span className="text-xs text-slate-400 font-mono">
-                            #{invoice.invoiceNumber}
+                              {(invoice.invoiceNumber || reasons.get(invoice.id)?.number) && (
+                                  <span className="text-xs text-slate-600 font-mono">
+                            {invoice.invoiceNumber || reasons.get(invoice.id)?.number}
                           </span>
                               )}
                               {invoice.supplierName && (
@@ -944,6 +950,21 @@ export default function InvoiceList() {
                   );
                 })}
               </div>
+          )}
+          {elsewhere.length > 0 && (
+              <section aria-label="Other locations" data-testid="elsewhere" className="space-y-2 pt-2">
+                <h2 className="text-sm font-semibold text-foreground">Approved at other locations ({elsewhere.length})</h2>
+                {elsewhere.map(r => (
+                    <button key={r.shared} onClick={() => setLocation(`/locations?open=${encodeURIComponent(r.shared!)}`)} className="flex w-full items-center gap-4 rounded-xl border border-slate-200 bg-white p-4 text-left hover:border-slate-300">
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium text-foreground">{r.supplier ?? "Unknown supplier"} · {r.number ?? "No number"}</span>
+                        <Why found={r} />
+                      </span>
+                      <span className="shrink-0 rounded-full border px-2.5 py-1 text-xs text-foreground">{r.location}</span>
+                      <span className="hidden w-24 shrink-0 text-right text-sm font-semibold tabular-nums text-foreground sm:block">{r.total === null ? "" : `${r.currency} ${r.total.toFixed(2)}`}</span>
+                    </button>
+                ))}
+              </section>
           )}
         </div>
 

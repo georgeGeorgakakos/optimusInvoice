@@ -155,7 +155,7 @@ let busy: { runId: number; job: Job; since: Date; stop: AbortController } | null
 let timer: NodeJS.Timeout | null = null, stopped = true, working = false;
 const EVERY = Math.max(200, Number(process.env.BENCH_IDLE_MS) || 5000);
 
-async function queueBusy(): Promise<boolean> {
+export async function queueBusy(): Promise<boolean> {
     return (await (await database()).select({ id: invoices.id }).from(invoices).where(inArray(invoices.status, ["queued", "processing"])).limit(1)).length > 0;
 }
 

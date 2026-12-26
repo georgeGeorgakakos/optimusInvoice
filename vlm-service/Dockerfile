@@ -280,6 +280,7 @@ COPY vision_answer.py      .
 COPY reliability.py        .
 COPY locate.py             .
 COPY invoice_question.py   .
+COPY embeddings.py         .
 COPY geometric_columns.py .
 #                       ^ REQUIRED: Template Studio. vlm_service.py imports the first
 #                         two at startup; geometric_columns.py is their dependency.

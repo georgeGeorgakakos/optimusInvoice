@@ -375,6 +375,15 @@ export const benchReadings = mysqlTable("benchReadings", {
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 });
 
+/** The meaning of each different line description, as numbers (server/searchIndex.ts). OptimusDB compares them with sqlite-vec. */
+export const searchVectors = mysqlTable("searchVectors", {
+  id: varchar("id", { length: 64 }).primaryKey(), // hash of the model and the text
+  model: varchar("model", { length: 80 }).notNull(), // vectors of different models can't be compared
+  content: text("content").notNull(),
+  vector: text("vector").notNull(),             // written as a BLOB: one signed byte per number
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+});
+
 export type BenchRun = typeof benchRuns.$inferSelect;
 export type BenchReading = typeof benchReadings.$inferSelect;
 

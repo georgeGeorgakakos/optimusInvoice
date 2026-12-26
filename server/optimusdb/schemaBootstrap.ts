@@ -50,6 +50,7 @@ export const APP_TABLES: MySqlTable[] = [
     schema.accuracyChecks,
     schema.benchRuns,
     schema.benchReadings,
+    schema.searchVectors,
 ];
 
 /** Secondary indexes worth having on SQLite (queue claim, per-user lists, joins). */

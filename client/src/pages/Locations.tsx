@@ -67,7 +67,7 @@ function Overview() {
 
     const [site, setSite] = useState<string | null>(null);
     const [search, setSearch] = useState("");
-    const [open, setOpen] = useState<string | null>(null);
+    const [open, setOpen] = useState<string | null>(() => new URLSearchParams(window.location.search).get("open"));
 
     const rows = useMemo(() => {
         const all = list.data ?? [];

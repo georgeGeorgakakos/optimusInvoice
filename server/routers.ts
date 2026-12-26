@@ -8,6 +8,7 @@ import { vlmRouter } from "./vlmRouter";
 import { accuracyRouter } from "./accuracyRouter";
 import { askRouter } from "./askRouter";
 import { benchRouter } from "./benchRouter";
+import { searchRouter } from "./searchRouter";
 import { knowledgeRouter } from "./knowledgeRouter";
 import { layoutTemplateRouter } from "./layoutTemplateRouter";
 import {
@@ -46,6 +47,7 @@ export const appRouter = router({
     accuracy: accuracyRouter,
     ask: askRouter,
     bench: benchRouter,
+    search: searchRouter,
     locations: locationsRouter,
 
     // ─── Extractions: list, view, delete, manually re-export the JSON dumps ──

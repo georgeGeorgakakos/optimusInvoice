@@ -111,7 +111,7 @@ Invoices without a date, or with a value that wasn't read, are left out, and the
 
 ## Is RAG used? Are embeddings used?
 
-**No, neither.** The question becomes a plan with fixed choices, and code calculates the answer from the saved values.
+**Not here.** The question becomes a plan with fixed choices, and code calculates the answer from the saved values.
 
 *RAG* finds the pieces of text that are most similar to a question and lets a model write the answer from them. *Embeddings* are lists of numbers that describe the meaning of a text. RAG often uses them to find those pieces.
 
@@ -132,15 +132,13 @@ Invoices without a date, or with a value that wasn't read, are left out, and the
 |---|---|---|
 | Matching to ERP products | No | Product codes, past choices and rules. Descriptions are compared by common words (60%, rare words count more) and groups of three letters (40%). See `server/productMatching.ts` |
 | Templates and taught knowledge | No | Found by rules, such as the VAT number of the supplier |
-| Semantic index of OptimusDB (`sqlite-vec`) | Available in OptimusDB | Not used by the app. Listed as future work |
+| [Search](SEARCH.md) | **Yes** | bge-m3 makes the vectors. They are stored in OptimusDB and compared with `sqlite-vec` |
+| OptimusDB's own semantic index | Yes, made with TinyLlama | Not used by the app. [Why](SEARCH.md#why-not-optimusdbs-own-semantic-index) |
 | PaddleOCR with `PADDLE_KIE_BACKEND=ppchatocr` | Has its own retrieval step | Off by default. It would need changes before it works, because it needs the PDF and only gets the text |
 
 ### Where embeddings could help later
 
-* **Same product, other words:** "χαρτί Α4" and "copy paper A4". Comparing letters can't find this.
-* **Groups of products:** asking for "cleaning products" and finding chlorine and soap.
-
-Even then, embeddings should only find the products. The app should still calculate.
+The [Search](SEARCH.md) already finds "copy paper A4" when you look for "χαρτί Α4". The same vectors could help questions about products and the matching to ERP products. Even then, they should only find the products. The app should still calculate.
 
 ## Limits
 
@@ -158,7 +156,7 @@ When the rules recognise one of these, a yellow message says so above the answer
 | "What percentage…" | It shows amounts, not percentages |
 | "What do we owe?", "Which are due?" | Payments and due dates aren't saved |
 | "VAT at 13%" | It can't filter by the rate |
-| "Show invoice 1523" | Use the search on the Invoices page |
+| "Show invoice 1523" | Use the [Search](SEARCH.md) |
 | "Which are duplicates?" | It counts them once, but doesn't list them |
 | "Why?", "What will we spend next year?" | It only calculates from invoices that exist |
 

@@ -91,7 +91,9 @@ let nodeCount = 0;
 
 export async function startMockOptimusDb(opts: { context?: string; port?: number } = {}): Promise<MockOptimusDb> {
     const context = opts.context ?? "swarmkb";
-    const db = new DatabaseSync(":memory:");
+    // SQLITE_VEC=/path/vec0.so gives this node the same extension that OptimusDB loads on every connection.
+    const db = new DatabaseSync(":memory:", { allowExtension: !!process.env.SQLITE_VEC });
+    if (process.env.SQLITE_VEC) db.loadExtension(process.env.SQLITE_VEC);
     // Mimic OptimusDB's own pre-existing tables to prove the table prefix avoids collisions.
     db.exec("CREATE TABLE products (id INTEGER, name TEXT, category TEXT, price REAL, stock INTEGER)");
     db.exec("CREATE TABLE datacatalog (_id TEXT, name TEXT)");

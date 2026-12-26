@@ -65,7 +65,7 @@ const CANNOT: [RegExp, string][] = [
     [has("duplicates?|διπλ(?:α|εσ|οτυπα)"), "It can't list invoices that are here twice. It counts them once."],
     [has("forecast|predict|next (?:month|year|week)|προβλεψ\\p{L}*|(?:επομενο|ερχομενο) (?:μηνα|ετοσ|χρονο)"), "It can't say anything about the future."],
     [/\d ?%/, "It can't filter by the rate of VAT or by a percentage."],
-    [/(?<!\p{L})(?:invoice|τιμολογιο)(?: (?:no\.?|number|αρ\.?|αριθμοσ|με αριθμο))? ?#?\d{2,}/u, "It can't look for an invoice by its number. Use the search on the Invoices page."],
+    [/(?<!\p{L})(?:invoice|τιμολογιο)(?: (?:no\.?|number|αρ\.?|αριθμοσ|με αριθμο))? ?#?\d{2,}/u, "It can't look for an invoice by its number. Use the search instead: Ctrl+K."],
 ];
 
 export function understand(question: string, today: string, suppliers: string[], locations: string[] = []): Understood {

@@ -79,6 +79,7 @@ services:
       LLAMA_N_CTX: "8192"            # prompt ≈2.9k tokens + invoice text + answer; KV cache ≈0.3 GB
       LLAMA_N_BATCH: "512"
       SEMANTIC_MAX_TOKENS: "2048"    # worst-case cap; the model stops when the JSON closes
+      EMBED_ENABLED: "${EMBED_ENABLED:-1}"       # search by meaning; downloads bge-m3 (438 MB) once
       OPTIMUS_CLIENT_PROFILE: "/app/data/client_profiles/metro.json"
     mem_limit: 20g                 # was inside environment:, so never applied
     networks:
@@ -387,6 +388,7 @@ services:
       JWT_SECRET: "${JWT_SECRET:-change-me-in-production-generate-64-char-hex}"
       VLM_ENGINE: "${VLM_ENGINE:-auto}"
       VLM_TIMEOUT: "2400000"
+      SEARCH_MIN_SIMILARITY: "${SEARCH_MIN_SIMILARITY:-0.5}"
       BUSINESS_PORTAL_API_KEY: "${BUSINESS_PORTAL_API_KEY:-}"
     volumes:
       - uploads:/app/uploads

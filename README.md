@@ -41,6 +41,7 @@ PDF in → OCR / vision models → validated invoice JSON → product matching w
 | Check an invoice beside its PDF, with the keyboard | [Check side by side](docs/CHECK_SIDE_BY_SIDE.md) |
 | Find out which model is best for my invoices | [Test bench](docs/TEST_BENCH.md) |
 | Ask a question about my invoices | [Ask your invoices](docs/ASK_YOUR_INVOICES.md) |
+| Find an invoice by product, number, amount or meaning, at any location | [Search](docs/SEARCH.md) |
 | Know where the answers come from, and whether RAG or embeddings are used | [Data](docs/ASK_YOUR_INVOICES.md#where-the-data-comes-from) · [RAG and embeddings](docs/ASK_YOUR_INVOICES.md#is-rag-used-are-embeddings-used) |
 | Install it on Windows or Linux without Docker | [Desktop app](docs/DESKTOP.md) |
 | Create the installation file for Windows or Linux | [Installer](installer/README.md) |
@@ -108,7 +109,7 @@ OptimusInvoice removes manual data entry for supplier invoices going into an ERP
 | **libp2p transport** (`:4001`) | Peer discovery and direct node-to-node links, with no central broker |
 | **Replicated document stores** (CRUD) — `crudput`, `crudget`, `crudupdate`, `cruddelete` | Invoice documents that **replicate to every peer**, so head office sees a store's invoices without polling |
 | **Embedded RDBMS knowledge base** (`kbrdbms.db`) — `sqldml`, `sqlselect` | Full relational tables for one node: queue, line items, joins, `GROUP BY` analytics |
-| **sqlite-vec + semantic index** | Vector search over metadata (supplier and product similarity, future work) |
+| **sqlite-vec** | Search by meaning: the app stores the vectors of product descriptions here and OptimusDB compares them ([guide](docs/SEARCH.md)) |
 | **Election / coordinator layer** (reputation-based) | A coordinator role for jobs that must run once in the swarm, such as ERP posting |
 | **HTTP API** (`:8089`, prefix `/swarmkb`) | One endpoint, `POST /swarmkb/command`, carries every command as JSON |
 
@@ -393,6 +394,7 @@ timeline
 | **Test bench** | – | Every engine reads the same checked invoices: real time, accuracy and a table for a paper. See the [guide](docs/TEST_BENCH.md) |
 | **Check side by side** | Values in a list, the PDF in another window | Each value is marked on the page. Lines can be corrected. See the [guide](docs/CHECK_SIDE_BY_SIDE.md) |
 | **Ask your invoices** | – | Questions in Greek and English, calculated by the app. See the [guide](docs/ASK_YOUR_INVOICES.md) |
+| **Search** | File name and supplier only | Product, number, ΑΦΜ, ΜΑΡΚ, amount and date, by words and by meaning (embeddings in OptimusDB), also at other locations. See the [guide](docs/SEARCH.md) |
 | **E-invoices** | The picture was read | The data inside ZUGFeRD, Factur-X and UBL PDFs is used, with no model |
 | **Qwen3.5 and Qwen3-VL answers** | Free text | A fixed form (`VISION_SCHEMA=0` turns it off) |
 | **Centred descriptions, discounts in €, empty columns** | Table not recognised | Read correctly, including the timologio form |
@@ -449,6 +451,7 @@ flowchart LR
 | [`docs/ACCURACY.md`](docs/ACCURACY.md) | How likely each value is right: method, checks, papers, measuring, e-invoices, API | 🟢 New |
 | [`docs/CHECK_SIDE_BY_SIDE.md`](docs/CHECK_SIDE_BY_SIDE.md) | Checking values beside the PDF: keys, places, what a check is used for | 🟢 New |
 | [`docs/TEST_BENCH.md`](docs/TEST_BENCH.md) | Comparing the engines: how to run, how it is measured, export, limits | 🟢 New |
+| [`docs/SEARCH.md`](docs/SEARCH.md) | Finding invoices: words, embeddings in OptimusDB, other locations | 🟢 New |
 | [`docs/ASK_YOUR_INVOICES.md`](docs/ASK_YOUR_INVOICES.md) | Questions about invoices: what works, how it is calculated | 🟢 New |
 | [`docs/TECHNOLOGIES.md`](docs/TECHNOLOGIES.md) | Every framework, library, AI model and outside service: version, licence, where it is used, what leaves the computer. Interactive page: `docs/technologies/index.html` | 🟢 New |
 | [`installer/README.md`](installer/README.md) | One script that makes the Windows or Linux installation file, with licence, author and research | 🟢 New |
@@ -784,6 +787,7 @@ All endpoints are tRPC procedures under `/api/trpc`. Types flow end-to-end, so T
 | `accuracy` | `invoice`, `pages`, `check`, `draw`, `overview` |
 | `bench` | `overview`, `run`, `invoice`, `create`, `pause`, `resume`, `stop`, `remove`, `useEngine` |
 | `ask` | `question` |
+| `search` | `find` |
 | `addons` | `info`, `list`, `download`, `pause`, `remove`, `importFile` (desktop app) |
 | `erpModel` | `list`, `all`, `categories`, `stats`, `add`, `update`, `bulkUpdate`, `remove`, `planImport`, `import`, `addDefault`, `removeDefault`, `waiting`, `matchWaiting`, `settings` |
 | `softone` | `testConnection`, `getProducts`, `findProduct`, `getSuppliers`, `findSupplier`, `createInvoice` |
@@ -797,12 +801,12 @@ All endpoints are tRPC procedures under `/api/trpc`. Types flow end-to-end, so T
 
 </details>
 
-**VLM service HTTP (`vlm-service :8100`)**: `GET /health`, `POST /extract-pdf` (multipart: `file`, `engine`, `extract_invoice`, `use_native_text`, `layout_templates`), `POST /layout/inspect`, `/layout/read`, `/layout/try`, `/layout/assist`, `/layout/locate`, `/layout/question`, `POST /ocr`, `POST /ocr/pipeline`, `POST /chat/vision`, `POST /convert/pdf[/upload]`, `GET /models`, `POST /preload/{engine}`.
+**VLM service HTTP (`vlm-service :8100`)**: `GET /health`, `POST /extract-pdf` (multipart: `file`, `engine`, `extract_invoice`, `use_native_text`, `layout_templates`), `POST /layout/inspect`, `/layout/read`, `/layout/try`, `/layout/assist`, `/layout/locate`, `/layout/question`, `/layout/embed`, `POST /ocr`, `POST /ocr/pipeline`, `POST /chat/vision`, `POST /convert/pdf[/upload]`, `GET /models`, `POST /preload/{engine}`.
 **Sidecars** expose `GET /health` and `POST /extract-pdf`. The llama-server sidecars expose the OpenAI-compatible `/v1/chat/completions`.
 
 ### Data model
 
-Tables (Drizzle, `drizzle/schema.ts`; created in OptimusDB as `oi_<table>`): `users`, `invoices` (now also the queue: `status`, `engine`, `progress`, `retryCount`, `queuedAt`…, and `approvedAt`, `approvedBy`, `sharedAt`, `shareError`), `invoiceLineItems`, `suppliers`, `products`, `productMappings`, `transformationRules`, `configuration` (`settingsJson`), `notifications`, `approvals`, `supplierTemplates`, `readingKnowledge`, `accuracyChecks`, `benchRuns`, `benchReadings`. The full column reference is in [Technical doc §8](docs/OptimusInvoice_TechnicalDoc.md#6-database-schema). On OptimusDB the app creates and extends the tables itself on startup (`server/optimusdb/schemaBootstrap.ts`); `Dockerfile.app` runs `pnpm db:push` only for the legacy MySQL backend.
+Tables (Drizzle, `drizzle/schema.ts`; created in OptimusDB as `oi_<table>`): `users`, `invoices` (now also the queue: `status`, `engine`, `progress`, `retryCount`, `queuedAt`…, and `approvedAt`, `approvedBy`, `sharedAt`, `shareError`), `invoiceLineItems`, `suppliers`, `products`, `productMappings`, `transformationRules`, `configuration` (`settingsJson`), `notifications`, `approvals`, `supplierTemplates`, `readingKnowledge`, `accuracyChecks`, `benchRuns`, `benchReadings`, `searchVectors`. The full column reference is in [Technical doc §8](docs/OptimusInvoice_TechnicalDoc.md#6-database-schema). On OptimusDB the app creates and extends the tables itself on startup (`server/optimusdb/schemaBootstrap.ts`); `Dockerfile.app` runs `pnpm db:push` only for the legacy MySQL backend.
 
 ---
 
@@ -949,6 +953,7 @@ Run **Create installer** in WebStorm, or `node installer/create-installer.mjs`, 
 | `VLM_TIMEOUT` | `600000` | ms per `/extract-pdf` call |
 | `VLM_READY_TIMEOUT_MS` / `VLM_READY_POLL_MS` | `8000` / `4000` | Readiness pre-check budget |
 | `BENCH_IDLE_MS` | `5000` | How often the Test bench looks for work |
+| `SEARCH_MIN_SIMILARITY` · `SEARCH_INDEX_MS` · `EMBED_ENABLED` | `0.5` · `20000` · `1` | Search by meaning. See [SEARCH.md](docs/SEARCH.md#settings-files-and-api) |
 | `WORKER_CONCURRENCY` | `1` | Parallel claim loops (raise only with a GPU) |
 | `WORKER_IDLE_MS` | `2000` | Poll interval when the queue is empty |
 | `WORKER_MAX_RETRIES` | `3` | Then → `failed` |

@@ -5,6 +5,7 @@ layout_routes.py — HTTP endpoints of Template Studio (mounted by vlm_service.p
   POST /layout/read     { pdf_b64, ...template }  everything the template reads, and what is missing
   POST /layout/try      { pdf_b64, ...template }  the same, for another invoice of the supplier
   POST /layout/assist   { ..., instruction }      change the template from a sentence (local model)
+  POST /layout/embed    { texts }                 vectors for the search by meaning (embeddings.py)
 
 The first three work on the PDF's own text, need no AI model and answer in about
 a second.
@@ -21,6 +22,7 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+import embeddings
 import layout_suggest
 import layout_template as lt
 import page_splitter
@@ -287,3 +289,19 @@ def cut(req: CutRequest):
         return {"pdfs": [base64.b64encode(p).decode() for p in page_splitter.cut(base64.b64decode(req.pdf_b64), req.groups)]}
     except Exception as exc:
         raise HTTPException(422, str(exc))
+
+
+class EmbedRequest(BaseModel):
+    texts: List[str] = Field(max_length=embeddings.MAX_TEXTS)       # empty: only prepares the model, and says if it is ready
+
+
+@router.post("/embed")
+def embed(req: EmbedRequest):
+    """Vectors for the search by meaning. `state`: ready, loading, failed or off."""
+    e = embeddings.embedder
+    try:
+        return {"state": "ready", "model": e.name, "vectors": e.embed([t[:2000] for t in req.texts])}
+    except embeddings.NotReady as exc:
+        return {"state": exc.state, "model": e.name, "vectors": [], "message": str(exc)}
+    except RuntimeError as exc:
+        raise HTTPException(500, str(exc))

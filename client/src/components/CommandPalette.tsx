@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import {
   CommandDialog,
@@ -9,6 +9,7 @@ import {
   CommandItem,
 } from "@/components/ui/command";
 import { trpc } from "@/lib/trpc";
+import { searchProblem, useInvoiceSearch, Why } from "@/lib/useInvoiceSearch";
 import {
   LayoutDashboard,
   Upload,
@@ -51,10 +52,11 @@ export function CommandPalette({
   // Theme toggle (ThemeProvider is always mounted at the app root).
   const { theme, setTheme } = useTheme();
 
-  // Live invoice search — only fetch the list while the palette is open.
-  const { data: invoices } = trpc.invoices.list.useQuery(undefined, {
-    enabled: isOpen,
-  });
+  const typed = search.trim();
+  const found = useInvoiceSearch(search, isOpen);
+  // Without a search: the newest invoices.
+  const { data: invoices } = trpc.invoices.list.useQuery(undefined, { enabled: isOpen && !typed });
+  const problem = found.error ? found.error.message : searchProblem(found.data);
 
   useEffect(() => {
     const down = (e: KeyboardEvent) => {
@@ -90,51 +92,43 @@ export function CommandPalette({
     { icon: Building2, label: "Corporate details", path: "/settings/client-profile" },
   ];
 
-  const matchedInvoices = useMemo(() => {
-    if (!invoices || !Array.isArray(invoices)) return [];
-    const q = search.trim().toLowerCase();
-    const list = invoices as any[];
-    if (!q) return list.slice(0, 5);
-    return list
-      .filter(inv => {
-        const num = String(inv.invoiceNumber ?? inv.number ?? inv.id ?? "").toLowerCase();
-        const vendor = String(inv.vendor ?? inv.supplierName ?? inv.vendorName ?? "").toLowerCase();
-        return num.includes(q) || vendor.includes(q);
-      })
-      .slice(0, 6);
-  }, [invoices, search]);
-
   return (
     <CommandDialog open={isOpen} onOpenChange={setOpen}>
       <CommandInput
-        placeholder="Search invoices, jump to a page, run an action…"
+        placeholder="Product, number, supplier, amount, date, or a page…"
         value={search}
         onValueChange={setSearch}
       />
       <CommandList>
-        <CommandEmpty>No results found.</CommandEmpty>
+        <CommandEmpty>{found.busy ? "Searching…" : "No results found."}</CommandEmpty>
 
-        {matchedInvoices.length > 0 && (
-          <CommandGroup heading="Invoices">
-            {matchedInvoices.map((inv: any) => (
-              <CommandItem
-                key={inv.id}
-                value={`invoice ${inv.invoiceNumber ?? inv.id} ${inv.vendor ?? inv.supplierName ?? ""}`}
-                onSelect={() => go(`/invoices/${inv.id}`)}
-              >
+        {/* The server has already searched. cmdk filters by "value", so what is typed is part of it. */}
+        {!typed && !!invoices?.length && (
+          <CommandGroup heading="Newest invoices">
+            {(invoices as any[]).slice(0, 5).map(inv => (
+              <CommandItem key={inv.id} value={`invoice ${inv.id}`} onSelect={() => go(`/invoices/${inv.id}`)}>
                 <FileSearch className="mr-2 h-4 w-4 text-muted-foreground" />
-                <span className="flex-1 truncate">
-                  {inv.invoiceNumber ?? inv.number ?? `Invoice #${inv.id}`}
-                </span>
-                {(inv.vendor || inv.supplierName || inv.vendorName) && (
-                  <span className="ml-2 text-xs text-muted-foreground truncate max-w-[140px]">
-                    {inv.vendor ?? inv.supplierName ?? inv.vendorName}
-                  </span>
-                )}
+                <span className="flex-1 truncate">{inv.pdfFileKey?.split("/").pop()?.replace(/^\d{13}-/, "") ?? `Invoice #${inv.id}`}</span>
+                {inv.supplierName && <span className="ml-2 max-w-[180px] truncate text-xs text-muted-foreground">{inv.supplierName}</span>}
               </CommandItem>
             ))}
           </CommandGroup>
         )}
+        {typed && !!found.data?.results.length && (
+          <CommandGroup heading="Invoices">
+            {found.data.results.slice(0, 8).map(r => (
+              <CommandItem key={r.shared ?? r.id} value={`${typed} ${r.shared ?? r.id}`} onSelect={() => go(r.shared ? `/locations?open=${encodeURIComponent(r.shared)}` : `/invoices/${r.id}`)}>
+                <FileSearch className="mr-2 h-4 w-4 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{r.supplier ?? r.file ?? "Invoice"}{r.number ? ` · ${r.number}` : ""}</span>
+                  <Why found={r} />
+                </span>
+                {r.shared && <span className="ml-2 shrink-0 rounded-full border px-2 py-0.5 text-xs">{r.location}</span>}
+              </CommandItem>
+            ))}
+          </CommandGroup>
+        )}
+        {typed && problem && <p role="status" className="px-4 py-2 text-xs text-amber-900">{problem}</p>}
 
         <CommandGroup heading="Navigate">
           {nav.map(item => (
