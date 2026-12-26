@@ -2,6 +2,8 @@
 
 [← All guides](../README.md#guides)
 
+> **Interactive version:** open [`docs/search/index.html`](search/index.html) in a browser. It runs the real search code on sample invoices and shows each step, with the paper behind it. GitHub shows that file as code, so download it or open it from your copy of the project.
+
 One search finds invoices by product, number, supplier, amount or date, also at your other locations. It works on the **Invoices** page and with **Ctrl+K** on every page.
 
 ![Invoices found by meaning](figures/search.png)
@@ -10,12 +12,14 @@ One search finds invoices by product, number, supplier, amount or date, also at 
 
 * [What you can type](#what-you-can-type)
 * [Words first, then meaning](#words-first-then-meaning)
+* [The research behind each step](#the-research-behind-each-step)
 * [How the vectors get into OptimusDB](#how-the-vectors-get-into-optimusdb)
 * [Other locations](#other-locations)
 * [Search or Ask your invoices?](#search-or-ask-your-invoices)
 * [Settings, files and API](#settings-files-and-api)
 * [Limits](#limits)
 * [Troubleshooting](#troubleshooting)
+* [Papers](#papers)
 
 ## What you can type
 
@@ -53,6 +57,83 @@ flowchart LR
 Numbers, dates, suppliers and locations are never replaced by something similar. `paper 2026` can find "χαρτί", but only in 2026.
 
 **The percentage** is the cosine similarity of the two texts. It is not a chance that the result is right.
+
+## The research behind each step
+
+Open a step to see what the research says, and what we do differently.
+
+<details>
+<summary><b>1. Read what was typed</b>: accents, capitals, numbers, dates</summary>
+
+Rules of our own, in `shared/search.ts`. No paper behind them. They were written for Greek invoices: Greek Α and Latin A are the same, and "Γεωργακάκου" finds "Γεωργακάκος".
+
+</details>
+
+<details>
+<summary><b>2. Look for every word</b>: always the first results</summary>
+
+Word search is old, but hard to beat. In the BEIR benchmark, vector models often did worse than BM25, the classic word search, on data they were not trained for [\[2\]](#ref-beir).
+
+**Different here:** we don't use BM25, which gives rare words more weight. Everything must be found, and a found invoice number counts more than a found status.
+
+</details>
+
+<details>
+<summary><b>3. Decide what may be replaced</b>: "paper" yes, "2026" no</summary>
+
+This is *filtered vector search*. The fixed condition can run before, after or during the comparison [\[5\]](#ref-fvs). Filtering afterwards can leave too few results [\[6\]](#ref-vdbms).
+
+**Different here:** OptimusDB compares every vector and returns up to 400 texts, and the app filters afterwards. With more than 400 similar texts, some could be missed.
+
+</details>
+
+<details>
+<summary><b>4. Compare the meaning</b>: bge-m3 and sqlite-vec</summary>
+
+* bge-m3 puts more than 100 languages into one space, so a question can find a text in another language [\[1\]](#ref-m3).
+* SQL with a similarity function is enough for an exact search, without a special index [\[6\]](#ref-vdbms).
+* The original text can often be rebuilt from a vector [\[12\]](#ref-inversion). That is why vectors never leave the location that made them.
+
+**Different here:** large systems use an approximate index. We compare with every vector.
+
+</details>
+
+<details>
+<summary><b>5. Put the results in order</b>: words first, other locations included</summary>
+
+* Most systems join both lists by score. A weighted sum did better than Reciprocal Rank Fusion [\[4\]](#ref-rrf) in one careful comparison, and needed only a few examples to be tuned [\[3\]](#ref-fusion).
+* ZeroRAG searches many computers in another way: the question goes from peer to peer, towards the ones with similar documents [\[11\]](#ref-zerorag). Its authors say that this can leak information.
+
+**Different here:** the lists aren't mixed, because there are no examples to tune a weight yet. Approved invoices are copied to each location, so the question stays on your PC and the search works offline. The price: every location stores all of them.
+
+</details>
+
+### Results for Greek
+
+A Greek study from 2026 with 868 book records and 104 questions, judged by experts [\[7\]](#ref-cup). Books are not invoices, but we found no study of Greek invoices.
+
+| Method | Right one first (Hits@1) | Order of the first 9 (nDCG@9) |
+|---|---|---|
+| Words (BM25) | 56.7% | 0.544 |
+| **bge-m3 alone** | 59.6% | 0.520 |
+| Best model for Greek only | 42.3% | 0.372 |
+| Best single model | 66.3% | 0.582 |
+| **Words and vectors, weighted** | **74.0%** | **0.673** |
+
+The last row is a tuned sum of BM25 and two other models. It is not our search.
+
+It isn't always so: on product descriptions of Brazilian e-invoices, joining both lists did not improve the order. A second model that sorts the first results again was best [\[8\]](#ref-linkage).
+
+### What could make it better
+
+| Idea | Paper | Needs |
+|---|---|---|
+| A weighted sum of both lists | [\[3\]](#ref-fusion) | Some searches with known answers |
+| A second model that sorts the first results again | [\[8\]](#ref-linkage) | Another model, more time for each search |
+| Training for Greek and English | [\[10\]](#ref-orpheas) | Training data. No download of ORPHEAS was found |
+| Learning from the choices of the clerk | [\[9\]](#ref-lines) | The choices are already stored for the ERP products |
+
+**How to measure it:** write down 50 to 100 real searches with the invoices they should find. Compare words only, vectors only, our order and a weighted sum, with nDCG@10 and Recall@10.
 
 ## How the vectors get into OptimusDB
 
@@ -139,3 +220,31 @@ cd server/python && python -m pytest test_embeddings.py      # one test needs ll
 ```
 
 With `SQLITE_VEC=/path/to/vec0.so` the tests compare the vectors in the database, as OptimusDB does.
+
+## Papers
+
+For LaTeX: [`references.bib`](search/references.bib).
+
+<!-- references: written by docs/search/make.mjs -->
+| | Paper | Why it matters here |
+|---|---|---|
+| <a id="ref-m3"></a>[1] | Jianlv Chen et al.: [M3-Embedding: Multi-Linguality, Multi-Functionality, Multi-Granularity Text Embeddings Through Self-Knowledge Distillation](https://arxiv.org/abs/2402.03216). *arXiv:2402.03216*, 2024 | The model that makes our vectors. One space for more than 100 languages |
+| <a id="ref-beir"></a>[2] | Nandan Thakur et al.: [BEIR: A Heterogeneous Benchmark for Zero-shot Evaluation of Information Retrieval Models](https://arxiv.org/abs/2104.08663). *NeurIPS Datasets and Benchmarks Track*, 2021 | Why we search by words first: vectors alone often lose against words on data they were not trained for |
+| <a id="ref-fusion"></a>[3] | Sebastian Bruch, Siyu Gai, Amir Ingber: [An Analysis of Fusion Functions for Hybrid Retrieval](https://doi.org/10.1145/3596512). *ACM Transactions on Information Systems 42(1)*, 2023 | How to join word and vector results. A weighted sum of the scores did better than RRF |
+| <a id="ref-rrf"></a>[4] | Gordon V. Cormack, Charles L. A. Clarke, Stefan Buettcher: [Reciprocal Rank Fusion Outperforms Condorcet and Individual Rank Learning Methods](https://doi.org/10.1145/1571941.1572114). *SIGIR, pp. 758–759*, 2009 | The common way to join two ranked lists. We don't use it |
+| <a id="ref-fvs"></a>[5] | Yannis Chronis et al.: [Filtered Vector Search: State-of-the-art and Research Opportunities](https://www.vldb.org/pvldb/vol18/p5488-caminal.pdf). *PVLDB 18(12), p. 5488*, 2025 | Vector search together with fixed conditions, such as a date |
+| <a id="ref-vdbms"></a>[6] | James Jie Pan, Jianguo Wang, Guoliang Li: [Survey of Vector Database Management Systems](https://arxiv.org/abs/2310.14021). *arXiv:2310.14021*, 2023 | Why an ordinary table is enough: with a similarity function, SQL can already do an exact search |
+| <a id="ref-cup"></a>[7] | Katerina Papantoniou et al.: [A Comparative Evaluation of Embeddings and LLMs in a Greek Book Publisher Setting - The CUP Dataset](https://arxiv.org/abs/2607.21274). *SETN 2026, arXiv:2607.21274*, 2026 | The closest study for Greek. It tests bge-m3, too |
+| <a id="ref-linkage"></a>[8] | Andre Luiz Firmino Alves et al.: [An Approach for Product Record Linkage Using Cross-Lingual Learning and Large Language Models](https://doi.org/10.5220/0013285000003929). *ICEIS 2025, vol. 1, pp. 63–74*, 2025 | Product descriptions of 6.6 million e-invoice records, in Portuguese |
+| <a id="ref-lines"></a>[9] | Chandresh Kumar Maurya et al.: [Online Similarity Learning with Feedback for Invoice Line Item Matching](https://arxiv.org/abs/2001.00288). *arXiv:2001.00288*, 2020 | Matching invoice lines with orders, and learning from the clerk's choices |
+| <a id="ref-orpheas"></a>[10] | Ioannis E. Livieris et al.: [ORPHEAS: A Cross-Lingual Greek-English Embedding Model for Retrieval-Augmented Generation](https://arxiv.org/abs/2604.20666). *arXiv:2604.20666*, 2026 | What training for Greek and English can add |
+| <a id="ref-zerorag"></a>[11] | Petru Neague et al.: [ZeroRAG: Adaptive Semantic Peer Routing for Decentralized Retrieval-Augmented Generation](https://doi.org/10.1145/3801927.3858412). *Middleware 2026*, 2026 | The other way to search many computers: the question travels, not the documents |
+| <a id="ref-inversion"></a>[12] | John X. Morris et al.: [Text Embeddings Reveal (Almost) As Much As Text](https://doi.org/10.18653/v1/2023.emnlp-main.765). *EMNLP 2023, pp. 12448–12460*, 2023 | Why vectors need the same protection as the text |
+<!-- /references -->
+
+The papers, the sample invoices and the page are kept in [`docs/search/`](search/). After a change there or in `shared/search.ts`:
+
+```bash
+node docs/search/make.mjs           # write the page and the references again
+node docs/search/make.mjs --check   # fails when one of them is old
+```

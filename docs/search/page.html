@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How the search of OptimusInvoice works</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#0e0e0e);--ink:light-dark(#111,#f2f2f2);--dim:light-dark(#595959,#a8a8a8);--line:light-dark(#d4d4d4,#383838);--soft:light-dark(#f3f3f3,#1c1c1c);--red:light-dark(#d1001f,#ff5a6e);--redbg:#c8001d}
+*{box-sizing:border-box;min-width:0}html{scroll-padding-top:90px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Archivo,"Helvetica Neue",Arial,sans-serif}
+.band{padding:clamp(32px,4.5vw,64px) max(5vw,16px)}.in{max-width:1120px;margin:auto}
+header{border-top:12px solid var(--redbg);padding-bottom:20px!important}
+h1{font-size:clamp(32px,4.8vw,54px);line-height:1.05;letter-spacing:-.02em;margin:0 0 14px;max-width:18ch;text-wrap:balance}
+h2{font-size:clamp(24px,3vw,34px);line-height:1.12;margin:0 0 8px;letter-spacing:-.01em;text-wrap:balance}
+h3{font-size:19px;line-height:1.25;margin:0 0 6px}
+p{margin:0 0 14px;max-width:66ch}.dim{color:var(--dim)}.small{font-size:14px}
+a{color:inherit;text-decoration-color:var(--red);text-underline-offset:3px}.ref{color:var(--red);font-weight:600;text-decoration:none;font-size:.9em;padding:0 1px}.ref:hover{text-decoration:underline}
+button,input{font:inherit;color:inherit}button{cursor:pointer}:focus-visible{outline:3px solid var(--red);outline-offset:2px}
+.bar{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:3px solid var(--ink);padding:12px max(5vw,16px)}
+.bar input{width:100%;height:52px;border:0;background:var(--soft);padding:0 16px;font-size:20px;border-radius:0}
+.ex{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 0}.ex button{border:1px solid var(--line);background:none;padding:7px 12px;text-align:left;line-height:1.25}.ex button:hover{border-color:var(--ink)}.ex button[aria-pressed=true]{background:var(--redbg);border-color:var(--redbg);color:#fff}.ex b{display:block}.ex span{font-size:13px}
+.res{list-style:none;padding:0;margin:18px 0 0}.res li{display:grid;grid-template-columns:1fr auto;gap:2px 20px;padding:12px 0;border-bottom:1px solid var(--line)}.res .num{text-align:right}.res .why{color:var(--dim);font-size:14.5px}.res .why b{color:var(--ink);font-weight:500}.num{font-variant-numeric:tabular-nums;white-space:nowrap}
+.sim{background:var(--ink);color:var(--bg);font-size:13px;padding:1px 7px;margin-right:6px}.loc{border:1px solid var(--dim);font-size:13px;padding:0 7px}
+.step{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:18px 48px;padding:34px 0;border-top:1px solid var(--line)}.step:first-of-type{border-top:3px solid var(--ink)}
+.step .n{color:var(--red);font-weight:700;display:block;margin-bottom:4px}
+details{margin-top:8px}summary{cursor:pointer;color:var(--red);padding:4px 0}details p{font-size:15px}
+table{width:100%;border-collapse:collapse;font-size:15px}th{text-align:left;font-weight:500;font-size:14px;color:var(--dim);border-bottom:2px solid var(--ink);padding:6px 12px 6px 0}td{border-bottom:1px solid var(--line);padding:8px 12px 8px 0;vertical-align:top;overflow-wrap:anywhere}
+.ok{font-weight:600}.miss{color:var(--dim)}.off td{color:var(--dim)}.scroll{overflow-x:auto}
+.cells{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:3px;margin:4px 0 14px}.cells i{height:30px;background:var(--soft);position:relative;overflow:hidden}.cells i::after{content:"";position:absolute;inset:auto 0 0;height:var(--h);background:var(--ink)}.cells span{font-size:12.5px;color:var(--dim);overflow:hidden;text-overflow:ellipsis}
+.sims{display:grid;gap:9px;margin:12px 0}.sims div{display:grid;grid-template-columns:minmax(0,1fr) 46px;gap:2px 10px;font-size:15px;align-items:end}.track{grid-column:1/-1;height:8px;background:var(--soft);position:relative}.track i{position:absolute;inset:0 auto 0 0;background:var(--red);width:var(--w)}.track u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink);left:var(--m)}.low{color:var(--dim)}.low .track i{background:var(--dim)}
+label.range{display:grid;gap:4px;max-width:360px}input[type=range]{width:100%;accent-color:var(--redbg)}
+.dark{background:light-dark(#111,#1a1a1a);color:#fff}.dark .dim{color:#c2c2c2}.dark .ref{color:#ff8a98}.seg{display:inline-flex;flex-wrap:wrap;margin:14px 0 20px;border:1px solid #888}.seg button{background:none;border:0;color:#fff;padding:9px 16px}.seg button[aria-pressed=true]{background:#fff;color:#111}
+.chart{display:grid;gap:12px;max-width:820px}.chart div{display:grid;grid-template-columns:200px 1fr 58px;gap:14px;align-items:center}.chart i{display:block;height:26px;background:#8a8a8a;width:var(--w);transition:width .35s}.chart .best i{background:#ff5a6e}.chart .ours{font-weight:700}
+.refs{list-style:none;margin:20px 0 0;padding:0}.refs li{display:grid;grid-template-columns:40px 1fr;padding:14px 0;border-bottom:1px solid var(--line)}.refs li:target{background:var(--soft);box-shadow:-10px 0 0 var(--soft),-13px 0 0 var(--redbg)}.refs .no{color:var(--red);font-weight:700}.refs b,.refs span{display:block}.refs div span{font-size:14.5px;color:var(--dim)}.refs .use{color:var(--ink)!important}
+.copy{border:1px solid var(--ink);background:none;padding:10px 18px}.copy:hover{background:var(--ink);color:var(--bg)}
+.note{border-left:4px solid var(--red);padding:2px 0 2px 14px}
+@media(max-width:760px){.step{grid-template-columns:minmax(0,1fr)}.chart div{grid-template-columns:1fr 58px;gap:4px 12px}.chart b,.chart span:first-child{grid-column:1/-1}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header class="band"><div class="in">
+<h1>Type “paper”, find «χαρτί»</h1>
+<p>This page runs the search code of OptimusInvoice on six invented invoices. Type something, and follow it through the five steps below. Red numbers lead to the papers behind each step.</p>
+<div class="ex" id="ex"></div>
+</div></header>
+<div class="bar"><div class="in"><input id="q" type="search" aria-label="Search the sample invoices" maxlength="200" autocomplete="off" spellcheck="false" placeholder="Product, number, supplier, amount, date…"></div></div>
+
+<section class="band" style="padding-top:24px"><div class="in">
+<h2 id="count" aria-live="polite"></h2>
+<ul class="res" id="res"></ul>
+</div></section>
+
+<main class="band" style="padding-top:0"><div class="in">
+<h2 style="margin-bottom:22px">What happened to your words</h2>
+
+<section class="step"><div><span class="n">1</span><h3>Read what was typed</h3>
+<p>Accents and capitals go, and a Greek Α becomes the same letter as a Latin A. The code then sees if a part can be a number, an amount or a date.</p></div>
+<div class="scroll"><table><thead><tr><th>Typed</th><th>Compared as</th><th>Can be</th></tr></thead><tbody id="s1"></tbody></table></div></section>
+
+<section class="step"><div><span class="n">2</span><h3>Look for every word</h3>
+<p>An invoice is found when all parts are in it, in any order and any field. These results always come first.</p>
+<details><summary>What the research says</summary>
+<p>Word search is old, but hard to beat. In the BEIR benchmark, vector models often did worse than BM25, the classic word search, on data they were not trained for {{ref:beir}}.</p>
+<p><b>Different here:</b> we don't use BM25. It gives a word more weight when it is rare. Our rule is simpler: everything must be there, and a found invoice number counts more than a found status.</p></details></div>
+<div class="scroll"><table><thead><tr><th>Invoice</th><th>Found</th><th>Missing</th></tr></thead><tbody id="s2"></tbody></table></div></section>
+
+<section class="step"><div><span class="n">3</span><h3>Decide what may be replaced</h3>
+<p>“Paper” may become «χαρτί». The year 2026 may not become 2025. Numbers, dates, suppliers and locations stay as they are.</p>
+<details><summary>What the research says</summary>
+<p>This is called filtered vector search: a fixed condition and a similarity in one question. The condition can run before, after or during the comparison {{ref:fvs}}. Filtering afterwards can leave too few results {{ref:vdbms}}.</p>
+<p><b>Different here:</b> OptimusDB compares every vector and returns up to 400 texts, and the app filters afterwards. With more than 400 similar texts, some could be missed.</p></details></div>
+<div><table><tbody id="s3"></tbody></table></div></section>
+
+<section class="step"><div><span class="n">4</span><h3>Compare the meaning</h3>
+<p>Each description is a list of numbers, a vector. The closer two vectors point in the same direction, the more similar the texts are. This is the cosine similarity.</p>
+<p class="note small"><b>These vectors are made by hand,</b> with 7 meanings, so that you can see the idea. The app uses bge-m3 with 1,024 numbers that have no names. Its percentages will be different.</p>
+<label class="range"><span>Show from <b id="minv"></b> similarity</span><input id="min" type="range" min="0" max="100" step="5"></label>
+<details><summary>What the research says</summary>
+<p>bge-m3 puts more than 100 languages into one space, so a question can find a text in another language {{ref:m3}}. SQL with a similarity function is enough for an exact search, without a special index {{ref:vdbms}}. In OptimusDB this function comes from sqlite-vec.</p>
+<p>The original text can often be rebuilt from a vector {{ref:inversion}}. That is why vectors never leave the location that made them.</p>
+<p><b>Different here:</b> large systems use an approximate index. We compare with every vector: about 60 ms for 20,000 descriptions on a test PC.</p></details></div>
+<div id="s4"></div></section>
+
+<section class="step"><div><span class="n">5</span><h3>Put the results in order</h3>
+<p>First everything that was found by words, then what is similar. A similar text must also be within <span id="near"></span> points of the best one. Invoices of other locations are searched, too.</p>
+<details><summary>What the research says</summary>
+<p>Most systems join both lists by score. A weighted sum did better than Reciprocal Rank Fusion {{ref:rrf}} in one careful comparison, and needed only a few examples to be tuned {{ref:fusion}}.</p>
+<p>ZeroRAG searches many computers in another way: the question goes from peer to peer, towards the ones with similar documents {{ref:zerorag}}. The authors say that this can leak information.</p>
+<p><b>Different here:</b> we don't mix the two lists, because we have no examples to tune a weight yet. And the approved invoices are copied to each location by OptimusDB, so the question stays on your PC and the search works offline. The price: every location stores all of them.</p></details></div>
+<div class="scroll"><table><thead><tr><th>Place</th><th>Invoice</th><th>Reason</th></tr></thead><tbody id="s5"></tbody></table></div></section>
+</div></main>
+
+<section class="band dark"><div class="in">
+<h2>For Greek, words and vectors together did best</h2>
+<p class="dim">A Greek study from 2026 with 868 book records and 104 questions, judged by experts {{ref:cup}}. Books are not invoices, but no study of Greek invoices was found.</p>
+<div class="seg" id="seg"></div>
+<div class="chart" id="chart"></div>
+<p class="dim small" style="margin-top:20px">“Words and vectors” is a weighted sum of BM25 and two other models, tuned on this data. It is not our search.</p>
+<p style="margin-top:20px"><b>It isn't always so.</b> On product descriptions of Brazilian e-invoices, joining both lists did not improve the order. A second model that sorts the first results again was best {{ref:linkage}}.</p>
+</div></section>
+
+<section class="band"><div class="in">
+<h2>What isn't known yet</h2>
+<p><b>The quality of our search has not been measured.</b> To find out: write down 50 to 100 real searches with the invoices they should find. Then compare words only, vectors only, our order and a weighted sum, with nDCG@10 and Recall@10.</p>
+<p>Three things could make it better: a weighted sum {{ref:fusion}}, a second model that sorts the first results again {{ref:linkage}}, and training for Greek and English {{ref:orpheas}}. The clerk's own choices could help as well, as in earlier work on invoice lines {{ref:lines}}.</p>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="in">
+<h2>Papers</h2>
+<button class="copy" id="bib">Copy all as BibTeX</button>
+<ol class="refs">
+{{REFS}}
+</ol>
+<p class="dim small" style="margin-top:22px">Settings, files and problems: docs/SEARCH.md</p>
+</div></section>
+<script>{{CODE}}</script>
+<script>
+const D={{DATA}},BIB={{BIB}},$=i=>document.getElementById(i),esc=t=>String(t).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]);
+let min=D.MIN,metric=Object.keys(D.CUP)[0];
+const pct=x=>Math.round(x*100)+"%",date=d=>d.split("-").reverse().join("/"),money=n=>n.toLocaleString("el-GR",{minimumFractionDigits:2})+" €";
+const known=Object.entries(D.WORDS).map(([w,v])=>[S.plain(w),v]);
+function vector(text){const v=D.MEANINGS.map(()=>0);for(const w of S.plain(text).split(/[^\p{L}\p{N}]+/u)){const k=known.find(([s])=>w.startsWith(s));if(k)k[1].forEach((x,i)=>v[i]+=x)}return v}
+const size=v=>Math.hypot(...v),cosine=(a,b)=>size(a)&&size(b)?a.reduce((s,x,i)=>s+x*b[i],0)/size(a)/size(b):0;
+const cells=v=>{const m=Math.max(...v,1);return `<div class="cells" aria-hidden="true">${v.map((x,i)=>`<div><i style="display:block;--h:${x/m*100}%"></i><span>${D.MEANINGS[i]}</span></div>`).join("")}</div>`};
+const why=w=>w.map(r=>`${esc(S.FIELDS[r.field])}${r.field==="line"?" "+r.line:""}: <b>${esc(r.field==="date"?date(r.text):r.text)}</b>`).join(" · ");
+
+function run(){
+  const text=$("q").value,asked=S.terms(text),words=[],rest=[];
+  for(const d of D.DOCS){const m=S.match(asked,d);m?words.push({d,...m}):rest.push(d)}
+  words.sort((a,b)=>b.score-a.score||b.d.date.localeCompare(a.d.date));
+  const {fixed,free}=S.parts(asked,D.DOCS),qv=vector(free),all=[];
+  if(free)for(const d of D.DOCS)for(const l of d.lines)all.push({d,l,s:cosine(qv,vector(l.description))});
+  all.sort((a,b)=>b.s-a.s);
+  const top=all[0]?.s??0,near=all.filter(x=>x.s>0&&x.s>=min&&x.s>=top-D.NEAR),alike=[];
+  for(const d of rest){const base=fixed.length?S.match(fixed,d):{why:[]},best=near.find(x=>x.d===d);if(base&&best)alike.push({d,s:best.s,why:[{field:"line",line:best.l.n,text:best.l.description},...base.why]})}
+  alike.sort((a,b)=>b.s-a.s);
+  const res=[...words,...alike];
+
+  $("count").textContent=!asked.length?"Type something, or choose an example":res.length?`${res.length} of ${D.DOCS.length} invoices found`:"No invoice found";
+  $("res").innerHTML=res.map(r=>`<li><span><b>${esc(r.d.number)}</b> · ${esc(r.d.supplier)} ${r.d.location!==D.HERE?`<span class="loc">${esc(r.d.location)}</span>`:""}</span><span class="num">${money(r.d.amounts[0])}</span><span class="why">${r.s?`<span class="sim">Similar ${pct(r.s)}</span>`:""}${why(r.why)}</span><span class="num small dim">${date(r.d.date)}</span></li>`).join("");
+  const none=(n,t)=>`<tr><td colspan="${n}" class="miss">${t}</td></tr>`;
+  $("s1").innerHTML=asked.map(t=>{const k=[];if(t.day)k.push(`date: ${t.day.length===4?t.day:t.day.split("-").reverse().join("/")}`);if(t.amount)k.push("amount: "+money(t.amount.value));k.push(t.digits?"number or code":t.whole.length===1?"letter of a number":"word, or its start");return `<tr><td><b>${esc(t.raw)}</b></td><td>${esc(t.words.join(" "))}</td><td>${k.join("<br>")}</td></tr>`}).join("")||none(3,"Nothing typed yet");
+  $("s2").innerHTML=!asked.length?none(3,"Nothing to look for"):D.DOCS.map(d=>{const f=[],m=[];for(const t of asked){const x=S.match([t],d);x?f.push(`${esc(t.raw)} <span class="dim small">(${esc(S.FIELDS[x.why[0].field])})</span>`):m.push(esc(t.raw))}return `<tr class="${m.length?"off":""}"><td class="num">${esc(d.number)}</td><td>${f.join(", ")||"–"}</td><td>${m.join(", ")||'<span class="ok">nothing: found</span>'}</td></tr>`}).join("");
+  $("s3").innerHTML=!asked.length?none(2,"Nothing to decide"):`<tr><td>Stays as it is</td><td><b>${esc(fixed.map(t=>t.raw).join("  "))||"–"}</b></td></tr><tr><td>Compared by meaning</td><td><b>${esc(free)||"–"}</b>${free?"":'<br><span class="small dim">No model is needed for this search.</span>'}</td></tr>`;
+  $("s4").innerHTML=!free?'<p class="miss">Skipped: nothing may be replaced.</p>':!size(qv)?`<p class="miss">The hand-made vectors of this page don't know “${esc(free)}”. bge-m3 would have a vector for it.</p>`:`<p class="small" style="margin:0">“${esc(free)}”</p>${cells(qv)}<div class="sims">${all.slice(0,8).map(x=>`<div class="${near.includes(x)?"":"low"}"><span>${esc(x.l.description)} <span class="small dim">${esc(x.d.number)}</span></span><b class="num">${pct(x.s)}</b><span class="track" style="--w:${x.s*100}%;--m:${min*100}%"><i></i><u></u></span></div>`).join("")}</div>`;
+  $("s5").innerHTML=res.map((r,i)=>`<tr><td>${i+1}</td><td class="num">${esc(r.d.number)}</td><td>${r.s?`Similar meaning, ${pct(r.s)}`:"Every word found"}${r.d.location!==D.HERE?`<br><span class="small dim">Approved in ${esc(r.d.location)}</span>`:""}</td></tr>`).join("")||none(3,!asked.length?"No results yet":fixed.length&&near.length?`Similar texts exist, but not together with “${esc(fixed.map(t=>t.raw).join(" "))}”`:"Nothing found");
+  $("minv").textContent=pct(min);
+  for(const b of $("ex").children)b.setAttribute("aria-pressed",b.dataset.q===text);
+}
+$("ex").innerHTML=D.EXAMPLES.map(([q,t])=>`<button data-q="${esc(q)}"><b>${esc(q)}</b><span>${esc(t)}</span></button>`).join("");
+$("ex").onclick=e=>{const b=e.target.closest("button");if(b){$("q").value=b.dataset.q;run()}};
+$("q").oninput=run;$("min").value=min*100;$("min").oninput=e=>{min=e.target.value/100;run()};$("near").textContent=Math.round(D.NEAR*100);
+function chart(){$("seg").innerHTML=Object.keys(D.CUP).map(k=>`<button aria-pressed="${k===metric}">${esc(k)}</button>`).join("");const best=Math.max(...D.CUP[metric].map(x=>x[1]));$("chart").innerHTML=D.CUP[metric].map(([n,v])=>`<div class="${v===best?"best":""}"><span class="${n.startsWith("bge")?"ours":""}">${esc(n)}</span><i style="--w:${v*100}%"></i><b class="num">${metric.includes("Hits")?(v*100).toFixed(1)+"%":v.toFixed(3)}</b></div>`).join("")}
+$("seg").onclick=e=>{if(e.target.tagName==="BUTTON"){metric=e.target.textContent;chart()}};
+$("bib").onclick=async e=>{try{await navigator.clipboard.writeText(BIB);e.target.textContent="Copied"}catch{e.target.textContent="Not possible here. Use references.bib"}setTimeout(()=>e.target.textContent="Copy all as BibTeX",2500)};
+$("q").value=D.EXAMPLES[0][0];run();chart();
+</script>
+</body>
+</html>

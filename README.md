@@ -42,6 +42,7 @@ PDF in → OCR / vision models → validated invoice JSON → product matching w
 | Find out which model is best for my invoices | [Test bench](docs/TEST_BENCH.md) |
 | Ask a question about my invoices | [Ask your invoices](docs/ASK_YOUR_INVOICES.md) |
 | Find an invoice by product, number, amount or meaning, at any location | [Search](docs/SEARCH.md) |
+| Try the search step by step, and see the papers behind it | [The research](docs/SEARCH.md#the-research-behind-each-step) · interactive page: [`docs/search/index.html`](docs/search/index.html) |
 | Know where the answers come from, and whether RAG or embeddings are used | [Data](docs/ASK_YOUR_INVOICES.md#where-the-data-comes-from) · [RAG and embeddings](docs/ASK_YOUR_INVOICES.md#is-rag-used-are-embeddings-used) |
 | Install it on Windows or Linux without Docker | [Desktop app](docs/DESKTOP.md) |
 | Create the installation file for Windows or Linux | [Installer](installer/README.md) |
@@ -451,7 +452,7 @@ flowchart LR
 | [`docs/ACCURACY.md`](docs/ACCURACY.md) | How likely each value is right: method, checks, papers, measuring, e-invoices, API | 🟢 New |
 | [`docs/CHECK_SIDE_BY_SIDE.md`](docs/CHECK_SIDE_BY_SIDE.md) | Checking values beside the PDF: keys, places, what a check is used for | 🟢 New |
 | [`docs/TEST_BENCH.md`](docs/TEST_BENCH.md) | Comparing the engines: how to run, how it is measured, export, limits | 🟢 New |
-| [`docs/SEARCH.md`](docs/SEARCH.md) | Finding invoices: words, embeddings in OptimusDB, other locations | 🟢 New |
+| [`docs/SEARCH.md`](docs/SEARCH.md) | Finding invoices: words, embeddings in OptimusDB, other locations, and the research behind it with papers. Interactive page: `docs/search/index.html` | 🟢 New |
 | [`docs/ASK_YOUR_INVOICES.md`](docs/ASK_YOUR_INVOICES.md) | Questions about invoices: what works, how it is calculated | 🟢 New |
 | [`docs/TECHNOLOGIES.md`](docs/TECHNOLOGIES.md) | Every framework, library, AI model and outside service: version, licence, where it is used, what leaves the computer. Interactive page: `docs/technologies/index.html` | 🟢 New |
 | [`installer/README.md`](installer/README.md) | One script that makes the Windows or Linux installation file, with licence, author and research | 🟢 New |
@@ -1112,6 +1113,7 @@ When something changes, update the matching section:
 | a check, its strength or how accuracy is measured | [ACCURACY.md](docs/ACCURACY.md) |
 | an engine, or how engines are compared | [TEST_BENCH.md](docs/TEST_BENCH.md), `BENCH_ENGINES` in `shared/bench.ts` |
 | the questions that are understood | [ASK_YOUR_INVOICES.md](docs/ASK_YOUR_INVOICES.md) |
+| the search, or its papers | `shared/search.ts` or `docs/search/data.mjs`, then `node docs/search/make.mjs` |
 | a package, model or container | `docs/technologies/data.mjs`, then `node docs/technologies/make.mjs` |
 | a doc in `docs/` | the **Guides** menu at the top, and the §5 status column |
 
