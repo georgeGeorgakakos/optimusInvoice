@@ -138,6 +138,9 @@ for (const t of targets) {
     run(pip, ["-m", "pip", "install", "--quiet", "--disable-pip-version-check", "--no-warn-script-location", "--no-compile", "--only-binary=:all:",
         "--python-version", "3.11", "--implementation", "cp", ...p.platform.flatMap(x => ["--platform", x]), "--target", site, "--upgrade",
         "-r", path.join(here, "requirements.txt")]);
+    // Microsoft's C++ runtime, used below. Downloaded now: on Windows this is the same pip that is removed in the next step.
+    const vc = t === "win" ? fresh(path.join(out, "vc")) : "";
+    if (vc) run(pip, ["-m", "pip", "download", "--quiet", "--disable-pip-version-check", "--no-deps", "--only-binary=:all:", "--platform", "win_amd64", "--python-version", "3.11", "-d", vc, "msvc-runtime==14.44.35112"]);
     // Parts that a reading service never uses.
     const lib = path.join(python, t === "win" ? "Lib" : "lib/python3.11");
     for (const x of ["test", "idlelib", "tkinter", "turtledemo", "venv", "ensurepip", "lib2to3", "site-packages/pip", "site-packages/setuptools", "site-packages/pkg_resources", "site-packages/_distutils_hack", "site-packages/distutils-precedence.pth", "site-packages/bin"])
@@ -163,8 +166,6 @@ for (const t of targets) {
     fs.rmSync(raw, { recursive: true });
     if (t === "win") {
         // A fresh Windows does not have Microsoft's C++ runtime. llama.cpp cannot start without it.
-        const vc = fresh(path.join(out, "vc"));
-        run(pip, ["-m", "pip", "download", "--quiet", "--disable-pip-version-check", "--no-deps", "--only-binary=:all:", "--platform", "win_amd64", "--python-version", "3.11", "-d", vc, "msvc-runtime==14.44.35112"]);
         const wheel = path.join(vc, "vc.zip");
         fs.renameSync(path.join(vc, fs.readdirSync(vc)[0]), wheel);
         unpack(wheel, vc);
