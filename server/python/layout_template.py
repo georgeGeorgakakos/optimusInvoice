@@ -99,6 +99,92 @@ def _reconcile(q: List[float], p: List[float], n: List[float],
     return best, best_err <= max(0.02, abs(best[2]) * 0.001)
 
 
+def _mended(q: List[float], p: List[float], n: List[float], disc: float, off: float) -> Optional[Tuple[float, float, float]]:
+    """
+    OCR read one digit wrong: 36 × 2,15 = 99,00 can only be 36 × 2,75. The two other numbers give the
+    right one. Only when exactly one digit of one number explains it; the total has to agree as well.
+    """
+    keep, found = 1 - disc / 100.0, set()
+
+    def one_digit(a: float, b: float) -> bool:
+        for places in (2, 3, 4):
+            x, y = f"{a:.{places}f}", f"{b:.{places}f}"
+            if abs(float(y) - b) < 1e-9 and abs(float(x) - a) < 1e-9:
+                return len(x) == len(y) and sum(c != d for c, d in zip(x, y)) == 1
+        return False
+    for a, b, c in itertools.product(q[:1], p[:1], n[:1]):
+        if a and keep:
+            x = round((c + off) / (a * keep), 2)
+            if one_digit(b, x) and abs(a * x * keep - off - c) <= 0.02:
+                found.add((a, x, c))
+        if b and keep:
+            x = round((c + off) / (b * keep), 2)
+            if one_digit(a, x) and abs(x * b * keep - off - c) <= 0.02:
+                found.add((x, b, c))
+        x = round(a * b * keep - off, 2)
+        if one_digit(c, x):
+            found.add((a, b, x))
+    return found.pop() if len(found) == 1 else None
+
+
+def _second(page, row: List[dict], segments: List[dict], cells: Dict[str, str], disc: float, off: float):
+    """
+    Small print: "2,75" was read as "215". The numbers of this line are read again, enlarged. Only one
+    combination of the two readings may agree, and later the lines still have to give the printed total.
+    """
+    import scan_text
+    read: Dict[str, List[float]] = {}
+    for label in ("quantity", "unit_price", "net_amount"):
+        own = [w for w in row if (i := _segment_of(w, segments, page.width)) is not None and segments[i]["label"] == label]
+        if not own:
+            return None
+        box = {"x0": min(w["x0"] for w in own), "x1": max(w["x1"] for w in own), "y0": min(w["top"] for w in own) - 1, "y1": max(w["bottom"] for w in own) + 1}
+        again, first = scan_text.read_box(page, box), cells.get(label, "")
+        # A price of three digits without a comma: the second reading counts alone, if it has one.
+        texts = [again] if label != "quantity" and _no_comma(first) and _numbers(again) and not _no_comma(again) else [first, again]
+        read[label] = list(dict.fromkeys(v for t in texts for v in _numbers(t)[:1]))
+    found = set()
+    for q, p, n in itertools.product(*(read[k] for k in ("quantity", "unit_price", "net_amount"))):
+        best, ok = _reconcile([q], [p], [n], disc, off)
+        if ok:
+            found.add(best)
+    return found.pop() if len(found) == 1 else None
+
+
+def _no_comma(text: str) -> bool:
+    return bool(re.fullmatch(r"\W*\d{3,}\W*", text or ""))
+
+
+def _missed(page, row: List[dict], segments: List[dict], q: List[float], p: List[float], n: List[float], disc: float, off: float):
+    """
+    OCR often misses a digit that stands alone, and "1" is the most common quantity. So the empty cell is
+    read again, enlarged. When that gives nothing, price and net amount give a quantity of one digit, but
+    only if exactly one sign is printed there.
+    """
+    import scan_text
+    label = "quantity" if not q else "unit_price" if not p else "net_amount"
+    s = next((s for s in segments if s["label"] == label), None)
+    if s is None:
+        return None
+    box = {"x0": s["x0"] * page.width + 1, "x1": s["x1"] * page.width - 1, "y0": min(w["top"] for w in row) - 1, "y1": max(w["bottom"] for w in row) + 1}
+    seen = _numbers(scan_text.read_box(page, box))[:1]
+    if seen:
+        best, ok = _reconcile(q or seen, p or seen, n or seen, disc, off)
+        if ok:
+            return best
+    keep = 1 - disc / 100.0
+    if label == "quantity" and p[0] and keep:
+        x = round((n[0] + off) / (p[0] * keep))
+        if 1 <= x <= 9 and abs(x * p[0] * keep - off - n[0]) <= 0.01 and scan_text.one_sign(page, box):
+            return float(x), p[0], n[0]
+    return None
+
+
+def from_ocr(page) -> bool:
+    """The text of this page was written by scan_text.py."""
+    return bool(page.chars) and str(page.chars[0].get("fontname", "")).endswith("Behind")
+
+
 def rate_of(text: str) -> Optional[float]:
     """The VAT rate in a cell. "0%[1]" is 0% with a footnote, not 1."""
     m = re.search(r"(\d{1,3}(?:[.,]\d+)?)\s*%", text or "")
@@ -213,7 +299,7 @@ def _first_line(rows: List[List[dict]], template: Dict[str, Any], page,
     return 0        # continuation page without repeated headings
 
 
-def _group_descriptions(body: List[dict], only_text) -> bool:
+def _group_descriptions(body: List[dict], only_text, ocr: bool = False) -> bool:
     """
     A description can wrap below its numbers, or be centred with lines above and
     below them. The lines of one cell are evenly spaced and the step to the next
@@ -226,6 +312,11 @@ def _group_descriptions(body: List[dict], only_text) -> bool:
         return False
     gaps = [_mid(b["row"]) - _mid(a["row"]) for a, b in zip(texts, texts[1:])]
     step = 1.35 * min(gaps) if gaps else 0
+    if ocr and 1 < len(lines) <= len(gaps):
+        # The words of a scan don't stand exactly on their line. The widest gaps are the borders, if they are clearly wider.
+        wide = sorted(gaps, reverse=True)
+        if wide[len(lines) - 2] > 1.3 * wide[len(lines) - 1]:
+            step = wide[len(lines) - 1]
     blocks: List[List[dict]] = [[texts[0]]]
     for b, gap in zip(texts[1:], gaps):
         blocks[-1].append(b) if gap <= step else blocks.append([b])
@@ -251,6 +342,7 @@ def _read_page(page, template: Dict[str, Any], first_page: bool):
     start = _first_line(rows, template, page, first_page)
     items: List[dict] = []
     other: List[float] = []
+    ocr = from_ocr(page)
 
     def leave(row):
         for w in row:
@@ -269,6 +361,22 @@ def _read_page(page, template: Dict[str, Any], first_page: bool):
         disc = (_numbers(cells.get("discount", "")) or [0.0])[0]
         off = (_numbers(cells.get("discount_amount", "")) or [0.0])[0]
         best, ok = _reconcile(q, p, n, disc, off) if present == 3 else (None, False)
+        if present == 3 and ocr and not amount_only and (not ok or _no_comma(cells["unit_price"]) or _no_comma(cells["net_amount"])):
+            second = _second(page, row, segments, cells, disc, off)
+            if second:
+                best, ok = second, True
+        if present == 3 and not ok and ocr:
+            # "Έκπτ. (€)" is often read as "(ε)", so a discount in euro looks like one in percent. The amounts tell.
+            euro = _reconcile(q, p, n, 0.0, disc) if disc and not off else (None, False)
+            mended = euro[0] if euro[1] else _mended(q, p, n, disc, off)
+            if euro[1]:
+                disc, off = 0.0, disc
+            if mended:
+                best, ok = mended, True
+        if present == 2 and ocr and not amount_only and not _is_stop(row) and not _is_total(row, template):
+            missed = _missed(page, row, segments, q, p, n, disc, off)
+            if missed:
+                best, ok = missed, True
         if amount_only:
             # Any row with a text and an amount is a line, so the totals need a clear end.
             if _is_total(row, template):
@@ -288,7 +396,7 @@ def _read_page(page, template: Dict[str, Any], first_page: bool):
     def only_text(b):
         return not b["line"] and not b["outside"] and set(b["cells"]) == {"description"}
 
-    grouped = _group_descriptions(body, only_text)
+    grouped = _group_descriptions(body, only_text, ocr)
     last, loose = None, 0
     for b in body:
         row, cells = b["row"], b["cells"]
@@ -623,7 +731,7 @@ def suggest_layout(page) -> Dict[str, Any]:
             if i is not None:
                 names[i] = f"{w['text']} {names[i]}".strip()
     known = [kn.heading(n) if n else None for n in names]
-    known = ["discount_amount" if l == "discount" and "€" in n else l for l, n in zip(known, names)]
+    known = ["discount_amount" if l == "discount" and ("€" in n or re.search(r"\([εeEc£]\)", n)) else l for l, n in zip(known, names)]
 
     texts = [[""] * k for _ in grid]
     for r, row in enumerate(grid):

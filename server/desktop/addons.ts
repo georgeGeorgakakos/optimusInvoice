@@ -17,7 +17,7 @@ const partOf = (f: AddonFile) => `${pathOf(f)}.part`;
 export const isInstalled = (a: Addon) => a.files.every(f => fs.existsSync(pathOf(f)));
 
 /** The model for a kind of work. The smaller text model goes first when it is there. */
-export function modelFor(kind: "text" | "vision"): Addon | undefined {
+export function modelFor(kind: "text" | "vision" | "meaning"): Addon | undefined {
     return ADDONS.filter(a => a.does.includes(kind) && isInstalled(a)).sort((a, b) => a.does.length - b.does.length)[0];
 }
 

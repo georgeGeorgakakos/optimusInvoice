@@ -19,7 +19,7 @@ export interface Addon {
     id: string;
     name: string;
     summary: string;
-    does: ("text" | "vision")[];
+    does: ("text" | "vision" | "meaning")[];
     memoryGb: number;
     license: { name: string; url: string; commercial: boolean };
     files: AddonFile[];
@@ -45,6 +45,21 @@ const BUILT_IN: Addon[] = [
                 name: "Qwen3.5-4B-mmproj-F16.gguf", role: "projector", bytes: 672_000_000,
                 url: `${HF}/unsloth/Qwen3.5-4B-GGUF/resolve/e87f176479d0855a907a41277aca2f8ee7a09523/mmproj-F16.gguf`,
                 sha256: "cd88edcf8d031894960bb0c9c5b9b7e1fea6ebee02b9f7ce925a00d12891f864",
+            },
+        ],
+    },
+    {
+        id: "meaning",
+        name: "Search by meaning",
+        summary: "Finds “χαρτί Α4” when you type “copy paper”, and suggests products although the supplier uses other words. For more than 100 languages.",
+        does: ["meaning"],
+        memoryGb: 4,
+        license: { name: "MIT", url: "https://huggingface.co/BAAI/bge-m3", commercial: true },
+        files: [
+            {
+                name: "bge-m3-Q4_K_M.gguf", role: "model", bytes: 438_000_000,
+                url: `${HF}/gpustack/bge-m3-GGUF/resolve/2d48f1737679ad900d5c26c5aad5410e9c70fdca/bge-m3-Q4_K_M.gguf`,
+                sha256: "6d39681b26c61279ac1f82db35a04a05009e94c415b51c858ff571489a82fc06",
             },
         ],
     },

@@ -4,6 +4,9 @@ import { z } from "zod";
 import type { User } from "../drizzle/schema";
 import { ENV } from "./_core/env";
 import { protectedProcedure, router } from "./_core/trpc";
+import { isDesktop } from "./desktop/addons";
+import { connectNode, disconnectNode } from "./desktop/sharing";
+import { shareUrl } from "./optimusdb/config";
 import { findDuplicates, getLocations, getSite, listSharedInvoices, syncNow, type SharedInvoice } from "./sharedInvoices";
 
 const summary = ({ lineItems, ...rest }: SharedInvoice) => ({ ...rest, lineCount: lineItems.length });
@@ -30,7 +33,7 @@ export async function assertNotDuplicate(invoiceId: number, allowDuplicate: bool
 }
 
 export const locationsRouter = router({
-    settings: protectedProcedure.query(() => ({ site: getSite(), askClerkName: !ENV.oAuthServerUrl })),
+    settings: protectedProcedure.query(() => ({ site: getSite(), askClerkName: !ENV.oAuthServerUrl, desktop: isDesktop(), node: isDesktop() ? shareUrl() : null })),
 
     overview: protectedProcedure.query(() => getLocations()),
 
@@ -53,6 +56,17 @@ export const locationsRouter = router({
             const found = await findDuplicates(invoice);
             return { checked: found !== null, found: (found ?? []).map(summary) };
         }),
+
+    /** Desktop app: the clerk types a name and an address instead of editing settings.env. */
+    connect: protectedProcedure.input(z.object({ name: z.string().trim().min(2).max(60), node: z.string().trim().min(3).max(200) })).mutation(async ({ input }) => {
+        if (!isDesktop()) throw new TRPCError({ code: "BAD_REQUEST", message: "Set SITE_ID and SITE_NAME in the .env file." });
+        try { return await connectNode(input.name, input.node); } catch (e: any) { throw new TRPCError({ code: "BAD_REQUEST", message: e?.message ?? String(e) }); }
+    }),
+    disconnect: protectedProcedure.mutation(() => {
+        if (!isDesktop()) throw new TRPCError({ code: "BAD_REQUEST", message: "Remove SITE_ID from the .env file." });
+        disconnectNode();
+        return { success: true };
+    }),
 
     syncNow: protectedProcedure.mutation(async () => {
         await syncNow();

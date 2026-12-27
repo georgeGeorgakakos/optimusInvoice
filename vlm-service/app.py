@@ -45,6 +45,7 @@ from vision_validator import validate_vision_extraction  # internal-consistency 
 import einvoice                                        # the data inside ZUGFeRD and Factur-X
 import reliability                                     # how likely each value is right
 import page_splitter                                   # several invoices in one PDF
+import scan_text                                       # words and places for scanned pages
 from layout_routes import router as layout_router       # Template Studio endpoints (/layout/*)
 from template_fields import ask_header, read_auto, read_direct, supplier_hint   # whole invoices without the long prompt
 import reading_knowledge as kn
@@ -967,7 +968,10 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
                 inv["mark"] = page["mark"]
             vat = reliability.values(inv)["supplier_vat"]
             familiar = bool(vat) and vat in {t.get("vat") for t in templates} | {x for k in known if not k.get("all") for x in k.get("vats") or []}
-            rel = reliability.assess(inv, page["text"], page["text"], facts, str(result.get("extraction_method") or inv.get("_extraction_method") or "") + " " + str((result.get("engines_used") or [""])[0]),
+            read_by = {"supplier_template": "scan_template ", "auto_layout": "scan_layout ", "auto_layout_partial": "scan_layout "}.get(str(result.get("extraction_method")), "") if result.get("scan") else ""
+            if facts.get("source") and inv.get("_unsure"):
+                inv["_unsure"] = [k for k in inv["_unsure"] if k not in facts]
+            rel = reliability.assess(inv, page["text"], page["text"], facts, read_by + str(result.get("extraction_method") or inv.get("_extraction_method") or "") + " " + str((result.get("engines_used") or [""])[0]),
                                      page["digital"], familiar, surety)
             rel["source"] = facts.get("source")
             rel["corrected"] = [{"key": k, "read": before[k]} for k in changed if before.get(k) is not None]
@@ -1061,8 +1065,13 @@ async def _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_nati
             templates = _json.loads(layout_templates)
         except ValueError as exc:
             log.warning(f"[Template] unreadable templates: {exc}")
+    # A scan with text behind its picture: only for reading by place, where the numbers have to
+    # prove the result. An engine that sees gets the original picture.
+    view, scan = pdf_bytes, False
+    if extract_invoice.lower() in ("1", "true", "yes") and (templates or engine == "auto" and AUTO_READ):
+        view, scan = await _in_thread(scan_text.with_text, pdf_bytes)
     if templates and extract_invoice.lower() in ("1", "true", "yes"):
-        direct, used = await _in_thread(kn.run, known, pdf_bytes, read_direct, pdf_bytes, templates)
+        direct, used = await _in_thread(kn.run, known, view, read_direct, view, templates)
         if direct:
             direct["info"]["knowledge"] = used
         if direct:
@@ -1070,8 +1079,9 @@ async def _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_nati
                 "ocr_text":          direct["text"],
                 "engines_used":      ["supplier_template"],
                 "extraction_method": "supplier_template",
-                "reasoning":         f"Read with the supplier's template in {direct['seconds']}s. No AI model was needed.",
-                "elapsed_seconds":   direct["seconds"],
+                "reasoning":         f"Read with the supplier's template in {direct['seconds']}s{', from the text that OCR found on the scan' if scan else ''}. No AI model was needed.",
+                "scan":              scan,
+                "elapsed_seconds":   round(time.perf_counter() - t0, 2),
                 "total_pages":       None,
                 "error":             None,
                 "invoice":           direct["invoice"],
@@ -1081,12 +1091,16 @@ async def _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_nati
     # --- Clear digital invoices: no template needed either ---
     # Only for the Auto engine: whoever picks a model by name gets that model.
     auto: Optional[Dict[str, Any]] = None
+    partly: Optional[Dict[str, Any]] = None
     if engine == "auto" and AUTO_READ and extract_invoice.lower() in ("1", "true", "yes"):
         loop = asyncio.get_event_loop()
-        auto, used = await _in_thread(kn.run, known, pdf_bytes, read_auto, pdf_bytes)
+        auto, used = await _in_thread(kn.run, known, view, read_auto, view)
         if auto:
             auto["info"]["knowledge"] = used
         invoice, note = (auto["invoice"], "No AI model was needed") if auto and auto["complete"] else (None, "")
+        if scan and auto and not auto["complete"]:
+            # Lines and amounts are proven, but OCR can misread a name or a number. A model that sees the page is better.
+            partly, auto = auto, None
         if auto and auto.get("ask") and get_extractor().is_loaded():
             def ask(system, prompt, schema):
                 return get_extractor().ask(system, prompt, schema, seconds=AUTO_ASK_SECONDS)
@@ -1107,7 +1121,8 @@ async def _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_nati
                 "ocr_text":          auto["text"],
                 "engines_used":      ["pdf_layout"],
                 "extraction_method": invoice["_extraction_method"],
-                "reasoning":         f"Read from the PDF's text and layout in {seconds}s. {note}.",
+                "reasoning":         f"Read from the PDF's text and layout in {seconds}s. {note}." if not scan else f"Read from the text that OCR found on the scan, and its layout, in {seconds}s. {note}.",
+                "scan":              scan,
                 "elapsed_seconds":   seconds,
                 "total_pages":       None,
                 "error":             None,
@@ -1128,6 +1143,8 @@ async def _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_nati
         elif used_engine == "surya" and not get_extractor().is_available():
             # Nothing is guessed: a person or a model has to help.
             problem = TEXT_NEEDS_MODEL
+        if problem and partly:
+            return {**_partly_read(partly, t0), "scan": True}
         if problem:
             return _not_read(problem)
 

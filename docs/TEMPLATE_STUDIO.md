@@ -4,7 +4,7 @@
 
 > The app does not understand a date, an amount or a line? See [Reading knowledge](READING_KNOWLEDGE.md).
 
-Teach OptimusInvoice a supplier's invoice once. The next digital invoices from that supplier are read in under a second, without an AI model.
+Teach OptimusInvoice a supplier's invoice once. The next invoices from that supplier are read in under a second, without an AI model.
 
 ![Template Studio with a finished template](figures/template_studio.png)
 
@@ -119,9 +119,27 @@ The model is skipped only when all of these are true:
 
 Arithmetic cannot prove **names, product codes, descriptions, the ΜΑΡΚ or which number is the invoice number**. Compare those with the page when you teach a template.
 
+## Scanned invoices
+
+A scan is only a picture. Tesseract reads its words, and the app puts each one exactly over its printed word. After that, everything in the Studio works as with a digital PDF: dragging, automatic placement, trying it out and saving. The Studio says *This is a scan* at the top.
+
+1. The page is straightened, and the lines of the table are removed for reading.
+2. Tesseract reads it in two ways, because each one finds words that the other misses.
+3. Short numbers that stand alone, such as the quantity "1", are often missed. They are enlarged and read again.
+4. Amounts that don't fit are read again, and the number, date, ΑΦΜ and ΜΑΡΚ always are. When the two readings differ, the value is marked for checking.
+
+A template works for both kinds: one that you taught on a scan reads digital invoices of the same form, and the other way round. An invoice is finished without a model only when the amounts prove it, as always.
+
+| Test with made-up invoices as scans, 150 to 300 dpi, up to 1.5° tilted | Result |
+|---|---|
+| Template taught on another scan, 15 scans | 14 read without a model, 1 left to the model |
+| No template, 24 scans of a new supplier | 17 complete, 6 without a certain invoice number, 1 left to the model |
+| Wrong amounts or numbers accepted | None in these tests |
+
+One page takes about 2 to 4 seconds in Docker and 3 to 10 in the desktop app. Handwriting, very pale prints and photos with folds or shadows still need a vision model, and letters in names can be wrong: compare them with the page.
+
 ## Limits
 
-* **Digital PDFs only.** Scans and photos carry no text positions. They use OCR or a vision model.
 * **One template per supplier ΑΦΜ.** Confirming a different layout replaces it and starts learning again, with a new version number.
 * **The ΑΦΜ must be printed as text**, unless the template is used for other suppliers.
 * **Your own invoices.** The ΑΦΜ in *Corporate Details* is treated as the customer, so invoices that you issue cannot be taught.
@@ -135,7 +153,9 @@ Arithmetic cannot prove **names, product codes, descriptions, the ΜΑΡΚ or wh
 |---|---|
 | The page says *Check the columns on a supplier's invoice* | That is the old version. Run `.\deployDockerFull.ps1`, then press `Ctrl+F5` |
 | *The extraction service is an older version* | The app was rebuilt but `vlm` was not. Run `.\deployDockerFull.ps1` |
-| *This is a scanned invoice* | Choose a digital PDF from the same supplier |
+| *This is a scan* | Compare the values with the page before you save |
+| *No words found on this scan* | Scan it again at 300 dpi, upright |
+| *The words of this scan can't be read here* | Rebuild `vlm` with `.\deployDockerFull.ps1`: it needs Tesseract with Greek |
 | *Lines are ready. The model is still needed* | Place the fields in the list under the message |
 | *The lines add up to …, which is not printed* | The Net amount column is on the wrong place, often on the total with VAT |
 | *Quantity × price does not give the net amount* | Check the discount column (% or €) and the column edges |

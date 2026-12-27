@@ -283,6 +283,52 @@ def _read_box(page, field: Dict[str, Any], place: Optional[Dict[str, float]]) ->
     return " ".join(parts), area or box
 
 
+AGAIN = ("invoice_series", "invoice_number", "invoice_date", "supplier_vat", "mark")       # no arithmetic proves them
+
+
+def _on_scan(key: str, kind: str, text: str) -> Any:
+    """The value in a text from OCR. A number needs a digit, and dirt around it is not part of it."""
+    value = parse_value(kind, text)
+    if value is None or key not in ("invoice_number", "invoice_series"):
+        return value
+    parts = [p for p in re.findall(r"[^\W_]+(?:[-/.][^\W_]+)*", str(value))]
+    if key == "invoice_series":
+        return parts[0] if len(parts) == 1 and len(parts[0]) <= 6 else None
+    while parts and not re.search(r"\d", parts[0]) and len(parts) > 1 and len(parts[0]) == 1:
+        parts.pop(0)
+    return " ".join(parts) if any(re.search(r"\d", p) for p in parts) else None
+
+
+def _like(a: Any, b: Any) -> bool:
+    import page_splitter as ps
+    x, y = (re.sub(r"[\W_]", "", ps._plain(str(v)).translate(ps._LATIN)) for v in (a, b))
+    return x == y
+
+
+def _look_again(page, field: Dict[str, Any], got: Dict[str, Any], place: Optional[Dict[str, float]]) -> Dict[str, Any]:
+    """A letter or digit can be misread on a scan. So the box is read a second time, enlarged. `doubt`: the two differ."""
+    import scan_text
+    key, kind, label = field["key"], FIELDS[field["key"]][0], field.get("label")
+    first = _on_scan(key, kind, got["text"])
+    if key not in AGAIN and first is not None:
+        return got
+    box = _box(field, page)
+    if place and label:
+        dy = place["y"] - label["y"] * page.height
+        box["y0"], box["y1"] = box["y0"] + dy, box["y1"] + dy
+    if got["value"] is not None and got["box"]:      # a longer value than the taught one
+        at = {k: v * (page.width if k[0] == "x" else page.height) for k, v in got["box"].items()}
+        if at["x1"] - at["x0"] < 0.5 * page.width:
+            box = {"x0": min(box["x0"], at["x0"]), "x1": max(box["x1"], at["x1"]), "y0": min(box["y0"], at["y0"]), "y1": max(box["y1"], at["y1"])}
+    if place and label and label["side"] == "left" and place["x1"] < box["x1"]:
+        box["x0"] = max(box["x0"], place["x1"] + 1)
+    text = scan_text.read_box(page, box)
+    second = _on_scan(key, kind, text)
+    value = second if second is not None else first
+    return {**got, "text": text if second is not None else got["text"], "value": value, "ok": value is not None,
+            "doubt": first is None or second is None or not _like(first, second)}
+
+
 def read_fields(pdf, fields: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
     pages = pdf.pages[:lt.MAX_PAGES]
     out: Dict[str, Dict[str, Any]] = {}
@@ -303,7 +349,9 @@ def read_fields(pdf, fields: List[Dict[str, Any]]) -> Dict[str, Dict[str, Any]]:
                 got = {"text": text, "value": value, "page": n, "ok": value is not None,
                        "box": {k: round(v / (page.width if k[0] == "x" else page.height), 4)
                                for k, v in area.items()}}
-                if value is not None:
+                if lt.from_ocr(page):
+                    got = _look_again(page, f, got, place)
+                if got["ok"]:
                     best = got
                     break
                 best = best or got
@@ -414,6 +462,7 @@ def build_invoice(doc: Dict[str, Any], template: Dict[str, Any], text: str) -> D
     issuer["name"] = v.get("supplier_name") or template.get("name") or issuer.get("name")
     issuer["vatNumber"] = v.get("supplier_vat") or template.get("vat") or issuer.get("vatNumber")
     recipient = {"name": v.get("customer_name"), "vatNumber": v.get("customer_vat")}
+    doubt = sorted({"invoice_number" if k == "invoice_series" else k for k, f in doc["fields"].items() if f.get("doubt") and f["ok"]})
     number = " ".join(str(x) for x in (v.get("invoice_series"), v.get("invoice_number")) if x)
     return {
         "invoiceNumber": number,
@@ -437,6 +486,7 @@ def build_invoice(doc: Dict[str, Any], template: Dict[str, Any], text: str) -> D
         "payableAmount": v.get("payable"),
         "confidence": 100,
         "_extraction_method": "supplier_template",
+        **({"_unsure": doubt} if doubt else {}),
     }
 
 
@@ -470,6 +520,13 @@ def read_direct(pdf_bytes: bytes, templates: List[Dict[str, Any]]) -> Optional[D
             vats = lt.supplier_vats(text)
             by_vat = {lt.normalise_vat(t.get("vat", "")): t for t in templates}
             tries = [(by_vat[x], False) for x in vats if x in by_vat]
+            if not tries and pdf.pages and lt.from_ocr(pdf.pages[0]):      # a digit of the ΑΦΜ was misread: the enlarged field decides
+                near = [t for v, t in by_vat.items() if v and any(len(x) == len(v) and sum(a != b for a, b in zip(x, v)) <= 2 for x in re.findall(r"\d{8,12}", text))]
+                for t in near[:3]:
+                    own = [f for f in t.get("fields") or [] if f["key"] == "supplier_vat"]
+                    if own and lt.normalise_vat(str(read_fields(pdf, own)["supplier_vat"]["value"] or "")) == lt.normalise_vat(t.get("vat", "")):
+                        tries = [(t, False)]
+                        break
             if not tries:       # a form that many suppliers use, such as timologio
                 tries = [(t, True) for t in templates if t.get("anySupplier") and _same_form(pdf, t)]
             for template, other in tries:
@@ -616,6 +673,7 @@ def _header(page, template: Dict[str, Any], doc: Dict[str, Any], invoice: Dict[s
         if company:
             invoice["supplier"] = invoice["issuer"]["name"] = company
             unclear.remove("supplier_name")
+    unclear += [k for k in invoice.get("_unsure") or [] if k not in unclear and k != "mark"]
     invoice["_unsure"] = unclear
     return unclear
 

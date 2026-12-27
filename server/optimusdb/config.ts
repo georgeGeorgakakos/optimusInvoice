@@ -7,6 +7,8 @@
  * OptimusDB settings (only read when DB_BACKEND=optimusdb):
  *   OPTIMUSDB_URL           http://optimusdb:8089   OptimusDB HTTP API (no trailing slash)
  *                           local:/path/file.db     One SQLite file, no node (desktop app)
+ *   OPTIMUSDB_SHARE_URL     (empty)                 Node only for sharing between locations. Empty: OPTIMUSDB_URL.
+ *                                                   The desktop app keeps its own file and shares through this one
  *   OPTIMUSDB_CONTEXT       swarmkb                 HTTP context path (-swarmkb flag)
  *   OPTIMUSDB_TOKEN         (empty)                 Optional bearer token (sent if set)
  *   OPTIMUSDB_TABLE_PREFIX  oi_                     Prefix for OptimusInvoice tables
@@ -27,6 +29,12 @@ export function getDbBackend(): DbBackend {
 
 export function isOptimusDbBackend(): boolean {
     return getDbBackend() === "optimusdb";
+}
+
+/** The node that shares between locations. Null when there is only the desktop app's own file. */
+export function shareUrl(): string | null {
+    const own = getOptimusDbSqlConfig().url, url = (process.env.OPTIMUSDB_SHARE_URL || own).trim().replace(/\/+$/, "");
+    return url.startsWith("local:") ? null : url;
 }
 
 export interface OptimusDbSqlConfig {

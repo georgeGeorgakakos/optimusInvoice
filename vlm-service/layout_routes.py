@@ -25,6 +25,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 import embeddings
+import scan_text
 import layout_suggest
 import layout_template as lt
 import page_splitter
@@ -100,7 +101,8 @@ def _ready(req: Request_):
 def _open(pdf_b64: str):
     import pdfplumber
     try:
-        data = page_splitter.without_bad_text(base64.b64decode(pdf_b64))
+        # A scan gets the text that Tesseract reads, so everything below works on it as well.
+        data = scan_text.prepare(base64.b64decode(pdf_b64))
         pdf = pdfplumber.open(io.BytesIO(data))
         if not pdf.pages:
             raise ValueError("no pages")
@@ -149,7 +151,7 @@ def inspect(req: InspectRequest) -> Dict[str, Any]:
                                   if f["x0"] * page.width <= (w["x0"] + w["x1"]) / 2 <= f["x1"] * page.width
                                   and f["y0"] * page.height <= (w["top"] + w["bottom"]) / 2 <= f["y1"] * page.height)
                 party[f["key"]] = next(iter(lt.find_vats(inside)), None)
-    return {"digital": digital, "pages": pages, "sheets": sheets, "vats": vats, "layout": layout,
+    return {"digital": digital, "scan": page_splitter.is_scan(page), "ocr": scan_text.available(), "pages": pages, "sheets": sheets, "vats": vats, "layout": layout,
             "supplier_vat": party.get("supplier_vat"), "customer_vat": party.get("customer_vat")}
 
 

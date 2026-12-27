@@ -46,7 +46,7 @@ export function parseData(json: string | null | undefined): any {
 export function assess(data: any, lines: Line[]): { facts: Fact[]; open: number } {
     // Read from the page without a clear label, so the value can be another one.
     const partly = data._vlm_extraction_method === "auto_layout_partial";
-    const unsure = (key: string) => partly && (Array.isArray(data._unsure) ? data._unsure.includes(key) : key !== "lines");
+    const unsure = (key: string) => Array.isArray(data._unsure) ? data._unsure.includes(key) : partly && key !== "lines";
     const net = num(data.subtotal), vat = num(data.vatAmount), total = num(data.totalAmount);
     const sum = lines.reduce((s, l) => s + (num(l.netAmount) ?? 0), 0);
 
@@ -89,9 +89,8 @@ export function actionFor(row: Row, saved: Line[]): Action | null {
 
     const reason: Action["reason"] = row.status === "failed" ? "failed" : row.status === "pending" ? "stopped"
         : open ? "check" : unmatched ? "products" : "approve";
-    // Fields can be placed on digital PDFs only. A scan needs an engine.
     // Everything is there: reading it again finishes it without any work.
-    const next: NextStep = unread || open ? (digital === false || (unread && !open) ? "read" : "template") : unmatched ? "products" : "approve";
+    const next: NextStep = unread || open ? (unread && !open ? "read" : "template") : unmatched ? "products" : "approve";
     return {
         invoiceId: row.id,
         fileName: (row.pdfFileKey?.split("/").pop() ?? `Invoice #${row.id}`).replace(/^\d{13}-/, ""),

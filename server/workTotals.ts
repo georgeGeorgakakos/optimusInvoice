@@ -12,7 +12,7 @@ import { getDb } from "./db";
 import { getAll, put, type Site } from "./sharedInvoices";
 
 const STORE = "oi_work_totals", KEEP_DAYS = 400, EVERY_MS = 10 * 60000;
-const WAY: Record<string, Way> = { e_invoice: "rules", supplier_template: "rules", auto_layout: "rules", text: "text", vision: "vision", ocr: "vision" };
+const WAY: Record<string, Way> = { e_invoice: "rules", supplier_template: "rules", auto_layout: "rules", scan_template: "rules", scan_layout: "rules", text: "text", vision: "vision", ocr: "vision" };
 interface Times { reading: number[]; approving: number[] }
 export interface TotalsDoc extends DayTotals { _id: string; siteId: string; siteName: string }
 const dayOf = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -61,5 +61,5 @@ export async function sendWorkTotals(site: Site, now: boolean): Promise<number> 
     sent = known;
     return n;
 }
-/** Only for tests. */
+/** For another node, and for tests. */
 export const resetWorkTotals = () => { sent = null; last = 0; };

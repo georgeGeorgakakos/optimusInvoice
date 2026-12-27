@@ -97,7 +97,7 @@ Some of these describe earlier versions. The [documentation map](#5-documentatio
 OptimusInvoice removes manual data entry for supplier invoices going into an ERP (SoftOne today).
 
 * **Skips the model when it can.** A clear digital invoice is read from its text and layout in about a second, with no AI model, when its own numbers prove the result. For other suppliers you can teach the layout once in **[Template Studio](docs/TEMPLATE_STUDIO.md)** by drag and drop.
-* **Reads anything.** Every digital PDF is read from its text layer, and a text model maps the unclear ones. Scanned documents go through **MinerU**, **Surya OCR** or **PaddleOCR PP-StructureV3**. Hard layouts can be sent to one of four local **vision-language models** (Qwen2.5-VL, Gemma 3, Qwen3-VL, Qwen3.5).
+* **Reads anything.** Every digital PDF is read from its text layer, and a text model maps the unclear ones. Clear scans are read the same way after a light OCR. Other scanned documents go through **MinerU**, **Surya OCR** or **PaddleOCR PP-StructureV3**. Hard layouts can be sent to one of four local **vision-language models** (Qwen2.5-VL, Gemma 3, Qwen3-VL, Qwen3.5).
 * **Understands Greek invoices.** myDATA / ΑΑΔΕ headers (MARK, UID, authentication code, provider), ΑΦΜ / ΔΟΥ / ΓΕΜΗ, Greek number formats (`1.234,56`), the combined *Τιμολόγιο Πώλησης – Δελτίο Αποστολής*, credit notes, CMRs and dispatch notes.
 * **Checks its own work.** The invoice's arithmetic (qty × price, Σ lines, VAT, totals) is used to repair, validate and score every extraction. Vision results are flagged for review and never silently "fixed".
 * **Runs as a desktop app.** One installer for Windows and one for Linux, without Docker. Models are downloaded inside the app when someone needs them ([docs/DESKTOP.md](docs/DESKTOP.md)).
@@ -353,7 +353,7 @@ timeline
 | **Client profile page** | `/settings/client-profile`: edit the active tenant profile, or draft one from **ΓΕΜΗ Open Data** by ΑΦΜ |
 | **Queue page** | `/queue`: live status, retry, cancel, batch enqueue |
 | **Invoice list** | Filter bar, bulk selection, bulk process / approve / delete |
-| **Approvals** | Submit / decide / history, **duplicate auto-reject**, export of approved invoices |
+| **Approvals** | Submit / decide / history, **many at once**, **duplicate auto-reject**, export of approved invoices |
 | **Configuration** | 8 selectable engines plus 4 shown as disabled, a live VLM status grid with preload buttons, a native-text toggle, ML thresholds, and ERP connector forms (SoftOne live; SAP B1, Dynamics and Custom are forms only) |
 | **UX** | Command palette (⌘/Ctrl-K), keyboard shortcuts + help, branded empty states, CSV / XLSX export, processing timeline, a marketing-style landing page (`/`) |
 
@@ -399,6 +399,8 @@ timeline
 | **Full extraction** | The instructions were read during the first invoice | They are read after startup and kept in llama.cpp's cache, in steps that give way to an invoice. The log times reading and writing separately |
 | **Surya** | Loaded at every startup, next to the text model | Loads only when a scan needs it (`SURYA_PRELOAD=1` for the old behaviour) |
 | **Template Studio** | – | Drag and drop, automatic placement, changes by prompt, try-out on earlier invoices. See the [guide](docs/TEMPLATE_STUDIO.md) |
+| **Scans** | Always needed an engine that reads pictures | Tesseract gives the words their places, so Template Studio and the page layout read scans too. See the [guide](docs/TEMPLATE_STUDIO.md#scanned-invoices) |
+| **Approving many invoices** | One by one | Select all or some, see the sum and the open points, approve once. Duplicates are left out |
 | **Reading knowledge** | – | Teach dates, numbers, suppliers and line meanings. Suggestions of a model. Shared between locations. See the [guide](docs/READING_KNOWLEDGE.md) |
 | **Several invoices in one PDF** | – | Finds where each invoice starts, with one or more pages. Proves the header with the myDATA UID. See the [guide](docs/SEVERAL_INVOICES.md) |
 | **Accuracy** | "90%" was 80 + 10 points because lines were found | Calculated per value from the evidence, corrected by checked invoices, measured on the **Accuracy** page. See the [guide](docs/ACCURACY.md) |
@@ -769,7 +771,7 @@ Each deployment serves **one receiving client** (the operator, e.g. METRO or Fer
 | `/queue` | Processing Queue | Live progress, engine used, retry / cancel |
 | `/invoices` | Invoice List | Filters, bulk select → process / approve / delete, export |
 | `/invoices/:id` | Invoice Detail | Side-by-side PDF, extraction-method badge, line items, match / search / confirm, create in ERP, **Teach layout**, duplicate warning, shared status, debug panel |
-| `/approvals` | Approvals | Pending queue, decide, history, duplicate auto-reject, warning when another location approved the invoice |
+| `/approvals` | Approvals | Pending queue with number, supplier, total and open points, approve one or many at once, history, duplicate auto-reject, warning when another location approved the invoice |
 | `/locations` | Locations | Connected locations and the invoices each one approved, search, details (read only) |
 | `/templates` | Template Studio | Teach a supplier's layout by drag and drop or by prompt ([guide](docs/TEMPLATE_STUDIO.md)) |
 | `/extractions` | Extractions | Browse / view / delete archived JSON by date and client |
@@ -784,6 +786,7 @@ Each deployment serves **one receiving client** (the operator, e.g. METRO or Fer
 | `/payments` | Payments | What to pay and when; invoices that didn't arrive |
 | `/carbon` | Carbon estimate | Emissions behind the purchases |
 | `/analytics` | Analytics | Locations, changes, suppliers, prices, own inflation, orders together, forecast, unusual invoices, work |
+| `/about` | About | The research behind the app: questions, publications with BibTeX, projects and software. The text is in `client/src/lib/research.ts` |
 | `/erp-model` | ERP Products | Product list with edit, import and export; waiting lines; prices by supplier; how well matching works; settings |
 | `/configuration` | Configuration | ERP connector, **guided engine picker + advanced comparison table**, VLM status grid + preload, native text, ML thresholds |
 | `/settings/client-profile` | Client Profile | Tenant profile editor + ΓΕΜΗ lookup |
@@ -815,7 +818,7 @@ All endpoints are tRPC procedures under `/api/trpc`. Types flow end-to-end, so T
 | `addons` | `info`, `list`, `download`, `pause`, `remove`, `importFile` (desktop app) |
 | `erpModel` | `list`, `all`, `categories`, `stats`, `add`, `update`, `bulkUpdate`, `remove`, `planImport`, `import`, `addDefault`, `removeDefault`, `waiting`, `matchWaiting`, `settings` |
 | `softone` | `testConnection`, `getProducts`, `findProduct`, `getSuppliers`, `findSupplier`, `createInvoice` |
-| `approvals` | `pending`, `byInvoice`, `submit`, `decide`, `history`, `exportApproved`, `pendingCount`, `autoRejectDuplicate` |
+| `approvals` | `pending`, `byInvoice`, `submit`, `decide`, `approveMany`, `history`, `exportApproved`, `pendingCount`, `autoRejectDuplicate` |
 | `notifications` | `list`, `unreadCount`, `markRead`, `markAllRead` |
 | `configuration` | `get`, `getSettings`, `saveSettings`, `save`, `testConnection` |
 | `locations` | `settings`, `overview`, `invoices`, `invoice`, `duplicates`, `syncNow` |

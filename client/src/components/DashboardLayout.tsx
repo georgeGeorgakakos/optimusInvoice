@@ -43,7 +43,7 @@ import {
   ListChecks,
   Columns3,
   MapPin,
-  BookOpen, CalendarClock, ChartNoAxesCombined, Leaf,
+  BookOpen, CalendarClock, ChartNoAxesCombined, GraduationCap, Leaf,
 } from "lucide-react";
 import { CSSProperties, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
@@ -80,6 +80,7 @@ const menuItems = [
   { icon: Puzzle,          label: "Add-ons",         path: "/addons" },   // desktop app only
   { icon: Settings,        label: "Configuration",   path: "/configuration" },
   { icon: Building2,       label: "Corporate Details",  path: "/settings/client-profile" },
+  { icon: GraduationCap,   label: "About",           path: "/about" },
 ];
 
 const SIDEBAR_WIDTH_KEY = "sidebar-width";

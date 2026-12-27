@@ -99,6 +99,7 @@ function thirdParty(t) {
     }
     const llama = texts(path.join(out, t, "llama"));
     parts.push({ name: "llama.cpp", licence: "MIT", text: llama.join("\n\n") });
+    parts.push({ name: "Tesseract (tesseract.js-core 6.1.2) and its language data for Greek and English (tessdata_fast 4.1.0)", licence: "Apache-2.0", text: texts(path.join(out, t, "ocr", "core")).join("\n\n") });
     const strict = parts.filter(p => /\bA?GPL/i.test(p.licence) && !/LGPL| OR /i.test(p.licence)).map(p => `${p.name} (${p.licence})`);
     if (strict.length) stop(`These parts have a GPL licence, which may not fit "${c.license.name}": ${strict.join(", ")}.`);
     parts.sort((a, b) => a.name.localeCompare(b.name));

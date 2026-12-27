@@ -9,7 +9,7 @@ import { useLocation } from "wouter";
 
 const pc = (p: number | null | undefined, digits = 1) => (p === null || p === undefined ? "–" : p < 1 && Number((100 * p).toFixed(digits)) === 100 ? "> 99.9%" : `${(100 * p).toFixed(digits)}%`);
 const READERS: Record<string, string> = {
-    e_invoice: "E-invoice data", supplier_template: "Supplier template", auto_layout: "Page layout, no model", text: "Text model", vision: "Model that sees the page", ocr: "OCR and text model",
+    e_invoice: "E-invoice data", supplier_template: "Supplier template", auto_layout: "Page layout, no model", scan_template: "Supplier template, on a scan", scan_layout: "Page layout, on a scan", text: "Text model", vision: "Model that sees the page", ocr: "OCR and text model",
 };
 const TH = "px-3 py-2 text-left text-xs font-medium text-slate-600", TD = "px-3 py-2.5 align-top";
 

@@ -35,6 +35,7 @@ export const CHECK_NAMES: Record<string, [string, string]> = {
     template: ["Read from the place you confirmed", ""],
     known: ["A supplier you confirmed before", ""],
     second: ["A second reader found it too", "A second reader did not find it"],
+    again: ["The enlarged field reads the same", "The enlarged field reads differently"],
     printed: ["Printed on the page", "Not found on the page"],
     label: ["Beside its own label", ""],
 };

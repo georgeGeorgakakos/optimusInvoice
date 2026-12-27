@@ -39,10 +39,17 @@ const PARTS = {
         site: "lib/python3.11/site-packages", platform: ["manylinux2014_x86_64", "manylinux_2_17_x86_64", "manylinux_2_28_x86_64"],
     },
 };
+// Tesseract as WebAssembly, the same on Windows and Linux, with the language data that Debian uses too.
+const TD = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/";
+const OCR = {
+    core: ["https://registry.npmjs.org/tesseract.js-core/-/tesseract.js-core-6.1.2.tgz", "1b5863e7d912de9fc639222a38ede7876b2344565f8ad8d9527b242b0d793e24"],
+    ell: [`${TD}ell.traineddata`, "4fba8a0b461038d51f1c20d043d4f2ac38c4e778f1b90830847f7bd8fa3ba726"],
+    eng: [`${TD}eng.traineddata`, "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2"],
+};
 // The Python files that the reading service really uses.
 const READER = [
     "vlm_service", "llama_http", "semantic_extractor", "qwen35_engine", "vision_postprocess", "vision_validator", "vlm_invoice_parser",
-    "template_fields", "layout_template", "layout_routes", "layout_suggest", "page_splitter", "einvoice", "vision_answer", "reliability", "locate", "invoice_question", "embeddings", "payment_terms", "reading_knowledge", "geometric_columns", "client_profile", "mydata_fields", "dispatch_fields",
+    "template_fields", "layout_template", "layout_routes", "layout_suggest", "page_splitter", "scan_text", "einvoice", "vision_answer", "reliability", "locate", "invoice_question", "embeddings", "payment_terms", "reading_knowledge", "geometric_columns", "client_profile", "mydata_fields", "dispatch_fields",
     "arithmetic_validator", "supplier_layout_profiles", "ensemble_extractor", "invoice_extractor_advanced", "document_classifier",
     "credit_note_extractor", "cmr_extractor", "dispatch_extractor", "ocr_helper",
 ];
@@ -165,6 +172,14 @@ for (const t of targets) {
         for (const d of ["msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"]) fs.copyFileSync(path.join(dlls, d), path.join(llama, d));
         fs.copyFileSync(path.join(dlls, "msvcp140.dll"), path.join(python, "msvcp140.dll"));
     }
+    // Reads the words of scanned pages (server/desktop/ocr.ts).
+    const ocr = path.join(dir, "ocr"), core = fresh(path.join(out, "ocr-raw"));
+    for (const d of ["core", "lang"]) fs.mkdirSync(path.join(ocr, d), { recursive: true });
+    unpack(fetchPart(OCR.core), core);
+    for (const f of ["tesseract-core-simd-lstm.js", "tesseract-core-simd-lstm.wasm", "LICENSE"]) fs.copyFileSync(path.join(core, "package", f), path.join(ocr, "core", f));
+    for (const l of ["ell", "eng"]) fs.copyFileSync(fetchPart(OCR[l]), path.join(ocr, "lang", `${l}.traineddata`));
+    fs.copyFileSync(path.join(here, "ocr", "worker.mjs"), path.join(ocr, "worker.mjs"));
+    fs.writeFileSync(path.join(ocr, "package.json"), "{}");     // the core is CommonJS
     fs.cpSync(server, path.join(dir, "server"), { recursive: true });
 }
 fs.copyFileSync(path.join(root, "electron/assets/icon.png"), path.join(here, "icon.png"));

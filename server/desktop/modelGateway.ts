@@ -1,10 +1,11 @@
 /**
  * modelGateway.ts — runs the downloaded models only while they are needed
  *
- * The reading service calls http://127.0.0.1:<port>/text/… and /vision/…, as if two
- * llama.cpp servers were always there. This starts the right one on the first call
+ * The reading service calls http://127.0.0.1:<port>/text/…, /vision/… and /meaning/…, as if
+ * these llama.cpp servers were always there. This starts the right one on the first call
  * and stops it after a while, so an idle app does not hold gigabytes of memory. On a
- * PC with little memory only one runs at a time.
+ * PC with little memory only one of text and vision runs at a time; the one for the search by
+ * meaning is small and may run beside them.
  */
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
@@ -14,8 +15,10 @@ import os from "node:os";
 import path from "node:path";
 import type { Addon } from "./addonCatalog";
 import { modelFor, modelsDir, pathOf } from "./addons";
+import { answerOcr, ocrReady } from "./ocr";
 
-type Kind = "text" | "vision";
+type Kind = "text" | "vision" | "meaning";
+const KINDS: Kind[] = ["text", "vision", "meaning"];
 interface Running { addon: Addon; port: number; proc: ChildProcess; ready: Promise<void>; id: string; busy: number; used: number; exited: boolean }
 
 const IDLE_MS = Number(process.env.MODEL_IDLE_MINUTES || 15) * 60_000;
@@ -41,7 +44,7 @@ function stop(kind: Kind) {
         setTimeout(() => { r.proc.kill("SIGKILL"); }, 5000).unref();
     });
 }
-export const stopModels = () => Promise.all([stop("text"), stop("vision")]);
+export const stopModels = () => Promise.all(KINDS.map(stop));
 
 async function start(kind: Kind): Promise<Running> {
     const addon = modelFor(kind);
@@ -50,7 +53,7 @@ async function start(kind: Kind): Promise<Running> {
     if (now && !now.exited && now.addon.id === addon.id) { await now.ready; return now; }
     await stop(kind);
     const other: Kind = kind === "text" ? "vision" : "text";
-    if (!BOTH_FIT) {
+    if (!BOTH_FIT && kind !== "meaning") {
         while (running.get(other)?.busy) await new Promise(r => setTimeout(r, 500));
         await stop(other);
     }
@@ -59,9 +62,10 @@ async function start(kind: Kind): Promise<Running> {
     fs.mkdirSync(saved, { recursive: true });
     const model = addon.files.find(f => f.role === "model")!, projector = addon.files.find(f => f.role === "projector");
     const port = await freePort();
-    const args = [
-        "-m", pathOf(model), "--host", "127.0.0.1", "--port", String(port), "--parallel", "1", "--ctx-size", "8192",
-        "--no-ui", "--offline", "--cache-ram", "1024", "--reasoning", "off", "--slot-save-path", saved + path.sep,
+    const base = ["-m", pathOf(model), "--host", "127.0.0.1", "--port", String(port), "--parallel", "1", "--no-ui", "--offline"];
+    const args = kind === "meaning" ? [...base, "--embedding", "--pooling", "cls", "--ctx-size", "512", "--batch-size", "512", "--ubatch-size", "512", "--threads", String(Math.max(1, Math.min(4, os.availableParallelism() - 1)))] : [
+        ...base, "--ctx-size", "8192",
+        "--cache-ram", "1024", "--reasoning", "off", "--slot-save-path", saved + path.sep,
         ...(kind === "vision" && projector ? ["--mmproj", pathOf(projector)] : []),
     ];
     console.log(`[Models] Starting ${addon.name} for ${kind}`);
@@ -93,14 +97,15 @@ async function start(kind: Kind): Promise<Running> {
 /** One start at a time per kind. */
 const ensure = (kind: Kind) => (queue[kind] ??= start(kind).finally(() => { delete queue[kind]; }));
 
-export const modelStatus = () => (["text", "vision"] as Kind[]).map(kind => ({
+export const modelStatus = () => KINDS.map(kind => ({
     kind, installed: !!modelFor(kind), model: modelFor(kind)?.name ?? null, running: running.has(kind), busy: !!running.get(kind)?.busy,
 }));
 
 export async function startModelGateway(port: number) {
     const server = http.createServer(async (req, res) => {
-        const [, kind, rest] = /^\/(text|vision)(\/.*)$/.exec(req.url ?? "") ?? [];
+        const [, kind, rest] = /^\/(text|vision|meaning)(\/.*)$/.exec(req.url ?? "") ?? [];
         const json = (status: number, body: unknown) => res.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
+        if (req.method === "POST" && req.url?.startsWith("/ocr/read?") && ocrReady()) return void answerOcr(req, res);
         if (!kind) return json(404, { error: "Not found" });
         const k = kind as Kind;
         if (rest === "/health") {

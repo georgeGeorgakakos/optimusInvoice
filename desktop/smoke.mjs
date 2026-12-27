@@ -34,15 +34,18 @@ try {
     ok("Other programs are kept out", (await fetch(`${origin}/api/trpc/addons.info`)).status === 403);
     const { added } = await api("erpModel.addDefault", null, true);
     ok("The database works", added > 40, `(${added} products)`);
-    const pdf = path.join(path.dirname(fileURLToPath(import.meta.url)), "sample-invoice.pdf");
-    const { invoiceId } = await api("invoices.upload", { fileName: "sample.pdf", fileData: fs.readFileSync(pdf).toString("base64") }, true);
-    let inv;
-    for (let i = 0; i < 180; i++) {
-        inv = await api("invoices.getById", { id: invoiceId });
-        if (["review_needed", "failed"].includes(inv.invoice.status)) break;
-        await wait(500);
-    }
-    const d = JSON.parse(inv.invoice.extractedData ?? "{}");
+    const read = async file => {
+        const pdf = path.join(path.dirname(fileURLToPath(import.meta.url)), file);
+        const { invoiceId } = await api("invoices.upload", { fileName: file, fileData: fs.readFileSync(pdf).toString("base64") }, true);
+        for (let i = 0; ; i++) {
+            const inv = await api("invoices.getById", { id: invoiceId });
+            if (["review_needed", "failed"].includes(inv.invoice.status) || i > 240) return [inv, JSON.parse(inv.invoice.extractedData ?? "{}")];
+            await wait(500);
+        }
+    };
+    const [scan, s] = await read("sample-scan.pdf");
+    ok("A scan is read", scan.lineItems.length === 4 && s.totalAmount === 1265.05, `(${scan.lineItems.length} lines, total ${s.totalAmount}) ${scan.invoice.errorMessage ?? ""}`);
+    const [inv, d] = await read("sample-invoice.pdf");
     ok("An invoice is read", inv.lineItems.length === 4 && d.totalAmount === 1265.05, `(${inv.lineItems.length} lines, total ${d.totalAmount}) ${inv.invoice.errorMessage ?? ""}`);
     const list = await api("addons.list");
     ok("Add-ons are offered", list.addons.length > 0, `(${list.addons.map(a => a.name).join(", ")})`);

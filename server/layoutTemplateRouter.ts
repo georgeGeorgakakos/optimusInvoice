@@ -41,7 +41,12 @@ export interface Sheet {
 }
 
 interface InspectResponse {
+    /** The page has words: its own, or read from the scan. */
     digital: boolean;
+    /** The words were read from a picture. */
+    scan?: boolean;
+    /** This computer can read the words of a scan. */
+    ocr?: boolean;
     pages: number;
     /** The first page and, when there are more, the last one. */
     sheets: Sheet[];

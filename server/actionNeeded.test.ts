@@ -34,7 +34,7 @@ describe("what is still open on an invoice", () => {
     it("a stopped invoice shows what was found, a stopped scan needs an engine", () => {
         const found = { ...DATA, _digital: true, lineItems: [{ description: "A", quantity: 1, unitPrice: 100, totalPrice: 100 }] };
         expect(actionFor(row("pending", found), [])).toMatchObject({ reason: "stopped", next: "read", open: 0, lines: [{ net: 100 }] });
-        expect(actionFor(row("pending", { _digital: false }), [])).toMatchObject({ next: "read", open: 8 });
+        expect(actionFor(row("pending", { _digital: false }), [])).toMatchObject({ next: "template", open: 8 });
     });
     it("a failed posting to the ERP is not a failed reading", () => {
         expect(actionFor(row("failed", DATA, { errorMessage: "SoftOne: no connection" }), [LINE]))

@@ -11,6 +11,7 @@ import type { Express } from "express";
 import { onInstalled } from "./addons";
 import { backupLocalDb, closeLocalDb } from "./localSql";
 import { startModelGateway, stopModels } from "./modelGateway";
+import { stopOcr } from "./ocr";
 
 let reader: ChildProcess | null = null, closing = false, crashes = 0;
 
@@ -59,7 +60,7 @@ export async function startDesktop() {
         if (closing) return;
         closing = true;
         reader?.kill();
-        await Promise.race([stopModels(), new Promise(r => setTimeout(r, 6000))]);
+        await Promise.race([Promise.all([stopModels(), stopOcr()]), new Promise(r => setTimeout(r, 6000))]);
         closeLocalDb();
         process.exit(0);
     };

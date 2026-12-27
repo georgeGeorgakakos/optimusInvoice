@@ -46,7 +46,7 @@ def scanned_words(image) -> List[Word]:
         return []
     buf = io.BytesIO()
     image.convert("L").save(buf, "PNG")
-    env = {**os.environ, "OMP_THREAD_LIMIT": os.getenv("OMP_THREAD_LIMIT", "2")}
+    env = {**os.environ, "OMP_THREAD_LIMIT": os.getenv("OMP_THREAD_LIMIT", "1")}
     got = subprocess.run([exe, "stdin", "stdout", "-l", "ell+eng", "--dpi", str(DPI), "--psm", "6", "tsv"],
                          input=buf.getvalue(), capture_output=True, timeout=ps.OCR_SECONDS, env=env)
     out = []
@@ -176,7 +176,8 @@ def locate(data: bytes, pdf, values: List[Dict[str, Any]]) -> Dict[str, Any]:
     """`pdf` is `data`, open in pdfplumber."""
     pages, scan = [], False
     for page in pdf.pages[:MAX_PAGES]:
-        words = [] if ps.is_scan(page) else digital_words(page)
+        words = digital_words(page)
+        scan = scan or ps.is_scan(page)         # the words of a scan come from scan_text.py
         if not words:
             from pdf2image import convert_from_bytes
             scan = True

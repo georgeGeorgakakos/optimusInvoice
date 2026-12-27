@@ -275,6 +275,7 @@ COPY template_fields.py    .
 COPY reading_knowledge.py  .
 COPY layout_suggest.py     .
 COPY page_splitter.py      .
+COPY scan_text.py          .
 COPY einvoice.py           .
 COPY vision_answer.py      .
 COPY reliability.py        .

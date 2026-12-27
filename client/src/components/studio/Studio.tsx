@@ -266,8 +266,10 @@ export default function Studio({ invoiceId }: { invoiceId: number }) {
     if (!doc.digital) {
         return (
             <Notice
-                title="This is a scanned invoice"
-                text="Fields can be placed only on digital PDFs. When the supplier also sends digital ones, teach the template there: its note then helps the model with the scans too."
+                title={doc.ocr === false ? "The words of this scan can't be read here" : "No words found on this scan"}
+                text={doc.ocr === false
+                    ? "The reading service has no Tesseract. Update it to the current version, and the Studio works with scans too."
+                    : "The page may be empty, very faint or turned on its side. Scan it again at 300 dpi, upright, and open it here."}
             />
         );
     }
@@ -287,6 +289,12 @@ export default function Studio({ invoiceId }: { invoiceId: number }) {
                     title="No supplier ΑΦΜ found on this invoice"
                     text="Drag “Supplier ΑΦΜ” onto a text that this supplier prints on every invoice, such as its VAT number, website or full name. The app then asks to remember it."
                 />
+            )}
+
+            {doc.scan && (
+                <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-950" data-testid="scan-note">
+                    <strong>This is a scan.</strong> Its words were read from the picture, so a letter or a digit can be wrong. Place the fields as usual, and compare the values with the page before you save.
+                </p>
             )}
 
             {doc.offer && (
@@ -523,7 +531,7 @@ export default function Studio({ invoiceId }: { invoiceId: number }) {
                         {!tried ? (
                             <p className="text-xs text-muted-foreground">Reads other invoices of this supplier with this template, without saving anything.</p>
                         ) : tried.length === 0 ? (
-                            <p className="text-xs text-muted-foreground">There is no other digital invoice from ΑΦΜ {vat} yet.</p>
+                            <p className="text-xs text-muted-foreground">There is no other readable invoice from ΑΦΜ {vat} yet.</p>
                         ) : (
                             <>
                                 <ul className="divide-y" data-testid="tried">

@@ -17,7 +17,7 @@ import { and, count, eq, isNotNull, isNull } from "drizzle-orm";
 import { invoices, type Invoice, type InvoiceLineItem } from "../drizzle/schema";
 import { getDb } from "./db";
 import { normaliseVat } from "./layoutTemplateRouter";
-import { getOptimusDbSqlConfig } from "./optimusdb/config";
+import { getOptimusDbSqlConfig, shareUrl } from "./optimusdb/config";
 
 const INVOICE_STORE = "oi_shared_invoices";
 const LOCATION_STORE = "oi_locations";
@@ -161,12 +161,13 @@ export function buildSharedInvoice(
 // ── OptimusDB document commands ─────────────────────────────────────────────
 
 async function request(path: string, body?: unknown): Promise<any> {
-    const cfg = getOptimusDbSqlConfig();
+    const cfg = getOptimusDbSqlConfig(), node = shareUrl();
+    if (!node) throw new Error("No OptimusDB node is set for sharing. Open Locations to connect one.");
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (cfg.token) headers.Authorization = `Bearer ${cfg.token}`;
     let res: Response;
     try {
-        res = await fetch(`${cfg.url}/${cfg.context}/${path}`, {
+        res = await fetch(`${node}/${cfg.context}/${path}`, {
             method: body ? "POST" : "GET",
             headers,
             body: body ? JSON.stringify(body) : undefined,
@@ -320,8 +321,11 @@ export function syncNow(): Promise<void> {
     return running;
 }
 
-/** Sends what is waiting now, then keeps retrying in the background. */
+let timer: NodeJS.Timeout | null = null;
+/** Sends what is waiting now, then keeps retrying in the background. Called again when the settings change. */
 export function startLocationSync(): void {
+    if (timer) clearInterval(timer);
+    timer = null; storeOpened = false;
     const site = getSite();
     if (!site) {
         console.log("[Locations] SITE_ID is not set: invoices are not shared with other locations");
@@ -329,7 +333,8 @@ export function startLocationSync(): void {
     }
     console.log(`[Locations] This location: ${site.name} (${site.id})`);
     void syncNow();
-    setInterval(() => void syncNow(), SYNC_MS).unref();
+    timer = setInterval(() => void syncNow(), SYNC_MS);
+    timer.unref();
 }
 
 // ── Overview for the Locations page ─────────────────────────────────────────

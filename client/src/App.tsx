@@ -30,6 +30,7 @@ import Ledger from "./pages/Ledger";
 import Payments from "./pages/Payments";
 import Carbon from "./pages/Carbon";
 import Analytics from "./pages/Analytics";
+import About from "./pages/About";
 
 function Router() {
     return (
@@ -58,6 +59,7 @@ function Router() {
             <Route path={"/erp-model"} component={ErpDataModel} />
             <Route path={"/extractions"} component={Extractions} />
             <Route path={"/settings/client-profile"} component={ClientProfilePage} />
+            <Route path={"/about"} component={About} />
             <Route path={"/404"} component={NotFound} />
             <Route component={NotFound} />
         </Switch>

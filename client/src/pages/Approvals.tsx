@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { trpc } from "@/lib/trpc";
 import DuplicateNotice, { useDuplicates } from "@/components/DuplicateNotice";
 import { useClerkName } from "@/lib/clerkName";
+import PendingList from "@/components/approvals/PendingList";
 import {
   ShieldCheck, CheckCircle2, XCircle, Clock, Loader2, FileText,
   MessageSquare, Eye, AlertCircle, Download,
@@ -158,14 +159,11 @@ export default function Approvals() {
         dt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   };
 
-  const stepLabel = (s: number) =>
-      s === 1 ? "Review" : s === 2 ? "Manager Approval" : s === 3 ? "Final Approval" : `Step ${s}`;
-
   return (
       <DashboardLayout>
         <div className="space-y-6 max-w-4xl">
           {/* Header */}
-          <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-wrap gap-3 items-start justify-between gap-4">
             <div>
               <h1 className="text-2xl font-bold tracking-tight text-slate-900">Approvals</h1>
               <p className="text-slate-500 mt-0.5 text-sm">Review and approve invoices before they go to ERP</p>
@@ -223,57 +221,7 @@ export default function Approvals() {
                       <p className="text-xs text-slate-400 mt-1">Invoices submitted for approval will appear here</p>
                     </div>
                 ) : (
-                    pending.map((a: any) => (
-                        <div key={a.approvalId} className="bg-white rounded-xl border border-slate-200 p-4 hover:border-slate-300 transition-colors">
-                          <div className="flex items-start justify-between gap-4">
-                            <div className="flex items-start gap-3 flex-1 min-w-0">
-                              <div className="h-10 w-10 rounded-xl bg-amber-50 flex items-center justify-center shrink-0">
-                                <Clock className="h-5 w-5 text-amber-500" />
-                              </div>
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                  <p className="text-sm font-semibold text-slate-800">
-                                    {a.invoiceNumber || `Invoice #${a.invoiceId}`}
-                                  </p>
-                                  <Badge variant="outline" className="text-[9px] px-1.5 py-0 border-amber-200 text-amber-600 bg-amber-50">
-                                    {stepLabel(a.step)}
-                                  </Badge>
-                                  {a.documentType && (
-                                      <Badge variant="outline" className="text-[9px] px-1.5 py-0 border-slate-200 text-slate-500">
-                                        {a.documentType}
-                                      </Badge>
-                                  )}
-                                </div>
-                                <p className="text-xs text-slate-500 mt-0.5">
-                                  {a.supplierName || "Unknown supplier"}
-                                  {a.totalAmount && <span className="font-mono ml-2">€{a.totalAmount}</span>}
-                                </p>
-                                {a.comment && (
-                                    <p className="text-xs text-slate-400 mt-1 italic flex items-center gap-1">
-                                      <MessageSquare className="h-3 w-3" />"{a.comment}"
-                                    </p>
-                                )}
-                                <p className="text-[10px] text-slate-300 mt-1.5">{fmtDate(a.createdAt)}</p>
-                              </div>
-                            </div>
-
-                            <div className="flex items-center gap-2 shrink-0">
-                              <Button variant="outline" size="sm" className="text-xs h-8 gap-1"
-                                      onClick={() => setLocation(`/invoices/${a.invoiceId}`)}>
-                                <Eye className="h-3 w-3" /> View
-                              </Button>
-                              <Button size="sm" className="text-xs h-8 gap-1 bg-emerald-600 hover:bg-emerald-700 text-white"
-                                      onClick={() => setDecideDialog({ approvalId: a.approvalId, invoiceId: a.invoiceId, action: "approved" })}>
-                                <CheckCircle2 className="h-3 w-3" /> Approve
-                              </Button>
-                              <Button variant="outline" size="sm" className="text-xs h-8 gap-1 text-red-600 border-red-200 hover:bg-red-50"
-                                      onClick={() => setDecideDialog({ approvalId: a.approvalId, invoiceId: a.invoiceId, action: "rejected" })}>
-                                <XCircle className="h-3 w-3" /> Reject
-                              </Button>
-                            </div>
-                          </div>
-                        </div>
-                    ))
+                    <PendingList rows={pending} clerk={clerk} onDecide={(a, action) => setDecideDialog({ approvalId: a.approvalId, invoiceId: a.invoiceId, action })} />
                 )}
 
                 {/* How approvals work */}

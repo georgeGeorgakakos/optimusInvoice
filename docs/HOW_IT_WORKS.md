@@ -101,9 +101,11 @@ flowchart TD
   H --> R4["Done, or a person checks the header"]
   L -->|no| X{"Does the PDF<br/>contain text?"}
   X -->|yes| F["Qwen2.5-3B reads the text<br/>takes minutes on a CPU"]
-  X -->|"no, a scan"| O["MinerU or Surya<br/>turns the picture into text"]
+  X -->|"no, a scan"| O["MinerU, Surya or a vision model<br/>turns the picture into text"]
   O --> F
 ```
+
+A scan takes the same way: Tesseract first writes its words behind the picture (`scan_text.py`), then the template and the page layout read it.
 
 | Step | Function | Result is marked as |
 |---|---|---|
@@ -173,7 +175,7 @@ An invoice that is still waiting is only taken out of the queue. An invoice that
 | The card says | Its button | Leads to |
 |---|---|---|
 | Stopped, Failed, To complete | **Fix in Template Studio** | `/templates?invoice=…` |
-| Stopped or Failed, but everything was found, or it is a scan | **Read again** | `invoices.retry` |
+| Stopped or Failed, but everything was found | **Read again** | `invoices.retry` |
 | Products to choose | **Choose products** | `/invoices/…` |
 | Waiting for approval | **Review and approve** | `/invoices/…` |
 

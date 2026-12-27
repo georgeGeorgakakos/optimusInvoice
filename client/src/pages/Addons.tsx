@@ -19,11 +19,12 @@ const left = (a: Addon) => {
 };
 
 const WITHOUT = [
-    ["Digital invoices with clear labels and totals", true],
-    ["Invoices of suppliers you taught in Template Studio", true],
-    ["ERP products, supplier codes, rules and approvals", true],
-    ["Digital invoices with an unclear layout", false],
-    ["Scanned PDFs", false],
+    ["Digital invoices with clear labels and totals", null],
+    ["Invoices of suppliers you taught in Template Studio", null],
+    ["Products, rules, approvals, ledger, payments and analytics", null],
+    ["Digital invoices with an unclear layout", "text"],
+    ["Scanned PDFs", "vision"],
+    ["Search and product matching by meaning", "meaning"],
 ] as const;
 
 export default function Addons() {
@@ -35,7 +36,8 @@ export default function Addons() {
     const opts = { onError: (e: { message: string }) => { toast.error(e.message); }, onSettled: () => u.addons.invalidate() };
     const importFile = trpc.addons.importFile.useMutation({ ...opts, onSuccess: m => { toast.success(m); } });
     const pick = async () => { const path = await window.optimusDesktop?.pickModel(); if (path) importFile.mutate({ path }); };
-    const ready = data?.models.some(m => m.installed);
+    const has = (kind: string | null) => !kind || !!data?.models.find(m => m.kind === kind)?.installed;
+    const all = trpc.addons.downloadAll.useMutation(opts), rest = data?.addons.filter(a => data.everything.includes(a.id) && a.state !== "installed" && a.state !== "downloading" && a.state !== "checking") ?? [];
 
     return (
         <DashboardLayout>
@@ -43,7 +45,7 @@ export default function Addons() {
                 <header>
                     <h1 className="text-2xl font-bold tracking-tight">Add-ons</h1>
                     <p className="mt-1 max-w-2xl text-sm text-muted-foreground">
-                        The app works without a model. Download one to also read scans and difficult invoices. It runs on this PC, and invoices are not sent anywhere.
+                        The app works without a model. With them it also reads scans and difficult invoices, and searches by meaning. They run on this PC, and invoices are not sent anywhere.
                     </p>
                 </header>
                 {info && !info.desktop && <p className="rounded-xl border border-dashed p-8 text-center text-sm text-muted-foreground">Add-ons belong to the desktop app. This installation gets its models through Docker.</p>}
@@ -51,13 +53,14 @@ export default function Addons() {
                 {data && (
                     <>
                         <ul className="grid gap-x-8 gap-y-2 rounded-xl border bg-card p-5 text-sm sm:grid-cols-2">
-                            {WITHOUT.map(([what, always]) => (
+                            {WITHOUT.map(([what, kind]) => (
                                 <li key={what} className="flex items-start gap-2">
-                                    <CheckCircle2 className={`mt-0.5 h-4 w-4 shrink-0 ${always || ready ? "text-emerald-600" : "text-slate-300"}`} />
-                                    <span>{what}{!always && <span className="text-muted-foreground"> (needs a model)</span>}</span>
+                                    <CheckCircle2 className={`mt-0.5 h-4 w-4 shrink-0 ${has(kind) ? "text-emerald-600" : "text-slate-300"}`} />
+                                    <span>{what}{!has(kind) && <span className="text-muted-foreground"> (needs a model)</span>}</span>
                                 </li>
                             ))}
                         </ul>
+                        {rest.length > 0 && <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/40 bg-card p-5 text-sm"><p><b>Turn on everything.</b> Downloads {rest.map(a => `“${a.name}”`).join(" and ")}, {gb(rest.reduce((n, a) => n + a.bytes - a.done, 0))} together. You can keep working.</p><Button disabled={all.isPending} onClick={() => all.mutate()}><Download className="h-4 w-4" /> Download everything</Button></div>}
                         {data.addons.map(a => <Card key={a.id} a={a} memory={data.memoryGb} opts={opts} />)}
                         <section className="flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-sm">
                             <p className="max-w-lg text-muted-foreground">

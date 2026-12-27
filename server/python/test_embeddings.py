@@ -5,7 +5,12 @@ same architecture as bge-m3: this tests the way, not the quality of the answers.
     pytest server/python/test_embeddings.py
 """
 import base64
+import os
+import socket
+import subprocess
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import numpy as np
 import pytest
@@ -102,3 +107,52 @@ def test_the_service_says_what_it_is_doing(monkeypatch):
     monkeypatch.setattr(em, "ENABLED", False)
     assert c.post("/layout/embed", json={"texts": []}).json()["state"] == "off"
     assert c.post("/layout/embed", json={"texts": ["x"] * 33}).status_code == 422
+
+
+# ── The desktop app: llama-server behind its model gateway ────────────────────
+
+def test_the_desktop_way(tmp_path, monkeypatch):
+    """With the llama-server of the package: LLAMA_SERVER=dist/desktop/linux/llama/llama-server"""
+    exe = os.getenv("LLAMA_SERVER")
+    if not exe:
+        pytest.skip("LLAMA_SERVER is not set")
+    tiny(tmp_path / "m.gguf")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    run = subprocess.Popen([exe, "-m", str(tmp_path / "m.gguf"), "--host", "127.0.0.1", "--port", str(port), "--parallel", "1", "--no-ui", "--offline", "--embedding", "--pooling", "cls",
+                            "--ctx-size", "512", "--batch-size", "512", "--ubatch-size", "512"], cwd=os.path.dirname(exe), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        monkeypatch.setattr(em, "SERVICE", f"http://127.0.0.1:{port}")
+        e = em.Embedder()
+        for _ in range(100):
+            try:
+                assert e.embed([]) == []
+                break
+            except em.NotReady:
+                time.sleep(0.1)
+        a, b, c = (vec(v) for v in e.embed(["χαρτί α4", "χαρτί α4", "toner"]))
+        assert (a == b).all() and not (a == c).all() and abs(a).max() == 127 and len(a) == 32
+        assert len(vec(e.embed(["χαρτί " * 300])[0])) == 32       # longer than the model reads at once
+        if pytest.importorskip("llama_cpp"):                       # the same numbers as in Docker
+            llm = __import__("llama_cpp").Llama(model_path=str(tmp_path / "m.gguf"), embedding=True, n_ctx=512, n_batch=512, n_ubatch=512, verbose=False)
+            d = np.asarray(llm.embed("χαρτί α4", normalize=True))
+            assert float(d @ a) / (np.linalg.norm(d) * np.linalg.norm(a)) > 0.999
+    finally:
+        run.kill()
+
+
+def test_the_model_is_not_installed(monkeypatch):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(503), self.end_headers()
+
+        def log_message(self, *_):
+            pass
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(em, "SERVICE", f"http://127.0.0.1:{server.server_port}")
+    with pytest.raises(em.NotReady) as why:
+        em.Embedder().embed([])
+    assert why.value.state == "failed" and "Add-ons" in str(why.value)
+    server.shutdown()

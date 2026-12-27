@@ -164,17 +164,20 @@ def _strip(data: bytes, pages: List[int], pictures: bool = False) -> bytes:
 
 
 def ocr_ready() -> bool:
-    return bool(shutil.which(os.getenv("TESSERACT", "tesseract")))
+    return bool(os.getenv("OCR_SERVICE_URL") or shutil.which(os.getenv("TESSERACT", "tesseract")))
 
 
 def _ocr(image) -> str:
-    exe = shutil.which(os.getenv("TESSERACT", "tesseract"))
-    if not exe:
+    service, exe = os.getenv("OCR_SERVICE_URL", "").rstrip("/"), shutil.which(os.getenv("TESSERACT", "tesseract"))
+    if not exe and not service:
         return ""
     buf = io.BytesIO()
     image.convert("L").save(buf, "PNG")
+    if service:                 # the desktop app
+        import httpx
+        return httpx.post(f"{service}/read?dpi={DPI}&mode=6&as=text", content=buf.getvalue(), timeout=OCR_SECONDS, trust_env=False).raise_for_status().text
     # One thread for each page is as fast, and leaves the other cores to the model.
-    env = {**os.environ, "OMP_THREAD_LIMIT": os.getenv("OMP_THREAD_LIMIT", "2")}
+    env = {**os.environ, "OMP_THREAD_LIMIT": os.getenv("OMP_THREAD_LIMIT", "1")}
     got = subprocess.run([exe, "stdin", "stdout", "-l", "ell+eng", "--dpi", str(DPI), "--psm", "6"],
                          input=buf.getvalue(), capture_output=True, timeout=OCR_SECONDS, env=env)
     if got.returncode:

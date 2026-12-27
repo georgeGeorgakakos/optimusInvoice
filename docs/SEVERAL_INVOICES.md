@@ -129,7 +129,7 @@ flowchart TD
 
 New columns in `invoices`: `sourceFileKey` (the uploaded file), `sourcePages` (`1` or `2-3`) and `splitInfo` (reason, certain or not, proven values). The app adds them when it starts.
 
-The text that Tesseract reads is used only for the signs. Product lines of a scan are still read by MinerU, Surya or a vision model, because light OCR is not good enough for them.
+The same words are then used to read the invoice by its template or layout ([how](TEMPLATE_STUDIO.md#scanned-invoices)). When the amounts don't prove the result, MinerU, Surya or a vision model reads the product lines.
 
 ## Settings
 
@@ -145,7 +145,6 @@ The text that Tesseract reads is used only for the signs. Product lines of a sca
 
 * **The pages of an invoice must follow each other** in the file.
 * **A copy** of an invoice with the same UID or number stays with the first one, so its lines can appear twice. Leave copies out of the scan.
-* **The desktop app has no Tesseract.** It uses the text and the QR codes. A scanned page without a readable code becomes a separate invoice, marked for checking. If Tesseract with Greek (`ell`) is installed on the computer, it is used.
 * **Handwriting and very pale prints** give no signs.
 
 ## Troubleshooting

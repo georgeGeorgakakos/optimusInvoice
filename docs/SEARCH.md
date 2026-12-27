@@ -252,7 +252,7 @@ API: `search.find` with `q`. Service: `POST /layout/embed` with up to 32 `texts`
 * Typing mistakes aren't corrected in the search by words.
 * Up to 200 invoices found by words and 20 similar ones are shown.
 * A very short text, such as "A4", has little meaning. Use words.
-* The desktop app and MySQL have the search by words only.
+* In the desktop app the search by meaning needs the add-on *Search by meaning* (0.4 GB). MySQL has the search by words only.
 * All invoices are loaded for a search and kept for 4 seconds. With many thousands this can become slow. This hasn't been measured.
 
 ## Troubleshooting

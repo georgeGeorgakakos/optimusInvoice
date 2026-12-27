@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { trpc } from "@/lib/trpc";
 import { AlertTriangle, Loader2, MapPin, RefreshCw } from "lucide-react";
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
 import { useLocation } from "wouter";
 
 const when = (d: string | null) =>
@@ -30,7 +31,9 @@ export default function Locations() {
                 ) : settings.error ? (
                     <Problem text={settings.error.message} />
                 ) : settings.data?.site ? (
-                    <Overview />
+                    <><Overview />{settings.data.desktop && <Node node={settings.data.node} />}</>
+                ) : settings.data?.desktop ? (
+                    <Connect />
                 ) : (
                     <SetUp />
                 )}
@@ -56,6 +59,26 @@ function SetUp() {
             <p className="mt-3 text-muted-foreground">Every location needs a different SITE_ID.</p>
         </div>
     );
+}
+
+/** Desktop app: name and address, tested before they are saved. */
+function Connect() {
+    const u = trpc.useUtils(), [name, setName] = useState(""), [node, setNode] = useState("");
+    const connect = trpc.locations.connect.useMutation({ onSuccess: () => { toast.success("Connected"); void u.locations.invalidate(); } });
+    return (
+        <form className="max-w-xl space-y-4 rounded-xl border bg-card p-6 text-sm" onSubmit={e => { e.preventDefault(); connect.mutate({ name, node }); }}>
+            <div><p className="text-base font-semibold">Share with other locations</p><p className="mt-1 text-muted-foreground">Approved invoices then appear at every connected location, with their lines and product codes. The PDFs, and invoices that are not approved, stay on this PC.</p></div>
+            <label className="block font-medium">Name of this location<Input className="mt-1" required minLength={2} maxLength={60} placeholder="Αθήνα" value={name} onChange={e => setName(e.target.value)} /></label>
+            <label className="block font-medium">Address of an OptimusDB node<Input className="mt-1" required placeholder="192.168.1.20:8089" value={node} onChange={e => setNode(e.target.value)} /><span className="mt-1 block text-xs font-normal text-muted-foreground">On this PC, on a server of your office, or at another location. Whoever looks after your OptimusDB knows it.</span></label>
+            {connect.error && <Problem text={connect.error.message} />}
+            <Button disabled={connect.isPending}>{connect.isPending ? "Testing the connection…" : "Connect"}</Button>
+            <p className="text-xs text-muted-foreground">Invoices that were approved before are shared too. The node keeps what it receives, also if you disconnect later.</p>
+        </form>
+    );
+}
+function Node({ node }: { node: string | null }) {
+    const u = trpc.useUtils(), [sure, setSure] = useState(false), off = trpc.locations.disconnect.useMutation({ onSuccess: () => { void u.locations.invalidate(); } });
+    return <p className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">Shared through {node ?? "no node"}.{sure ? <>Stop sharing? What was shared stays at the other locations.<Button size="sm" variant="destructive" disabled={off.isPending} onClick={() => off.mutate()}>Stop sharing</Button><Button size="sm" variant="ghost" onClick={() => setSure(false)}>Keep</Button></> : <Button size="sm" variant="outline" onClick={() => setSure(true)}>Disconnect</Button>}</p>;
 }
 
 function Overview() {

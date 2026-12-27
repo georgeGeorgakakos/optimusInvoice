@@ -836,9 +836,11 @@ export const appRouter = router({
     // Approval chain
     approvals: router({
         pending: protectedProcedure.query(async ({ ctx }) => {
-            const { getPendingApprovals } = await import("./invoiceDb");
-            return getPendingApprovals(ctx.user.id);
+            return (await import("./approvalsDb")).waitingApprovals(ctx.user.id);
         }),
+        /** Many at once. The page sends them in small groups, to show how far it is. */
+        approveMany: protectedProcedure.input(z.object({ invoiceIds: z.array(z.number().int().positive()).min(1).max(50), clerk: z.string().max(100).optional(), comment: z.string().max(2000).default("") })).mutation(async ({ input, ctx }) =>
+            (await import("./approvalsDb")).approveMany(ctx.user.id, input.invoiceIds, clerkName(ctx.user, input.clerk), input.comment)),
         byInvoice: protectedProcedure
             .input((val: unknown) => ({ invoiceId: Number((val as any).invoiceId) }))
             .query(async ({ input }) => {
@@ -855,6 +857,8 @@ export const appRouter = router({
                     await import("./invoiceDb");
                 const invoice = await getInvoiceById(input.invoiceId);
                 const label = invoice?.invoiceNumber || `#${input.invoiceId}`;
+                // Pressed again: the first request still waits.
+                if (await (await import("./approvalsDb")).isWaiting(input.invoiceId)) return { success: true };
                 await createApproval(input.invoiceId, ctx.user.id, 1);
                 await createNotification(
                     ctx.user.id,
@@ -885,6 +889,7 @@ export const appRouter = router({
                     await assertNotDuplicate(input.invoiceId, input.allowDuplicate);
                 }
                 await decideApproval(input.approvalId, input.status, input.comment);
+                await (await import("./approvalsDb")).decideAll(input.invoiceId, input.status, input.comment);
 
                 const invoice = await getInvoiceById(input.invoiceId);
                 const label = invoice?.invoiceNumber || `#${input.invoiceId}`;
@@ -920,9 +925,7 @@ export const appRouter = router({
         }),
 
         pendingCount: protectedProcedure.query(async ({ ctx }) => {
-            const { getPendingApprovalsCount } = await import("./invoiceDb");
-            const count = await getPendingApprovalsCount(ctx.user.id);
-            return { count };
+            return { count: await (await import("./approvalsDb")).waitingCount(ctx.user.id) };
         }),
 
         autoRejectDuplicate: protectedProcedure

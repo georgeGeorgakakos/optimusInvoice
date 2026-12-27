@@ -120,7 +120,7 @@ export function ActionCard({ action: a, onChanged, inInvoice = false }: { action
                     </Button>
                 )}
                 {a.digital === false && (
-                    <p className="w-full text-xs text-muted-foreground">This is a scan, so it needs an engine that reads pictures. Template Studio works with digital PDFs.</p>
+                    <p className="w-full text-xs text-muted-foreground">This is a scan. Compare the values with the page: a letter or digit can be read wrong.</p>
                 )}
             </footer>
         </article>

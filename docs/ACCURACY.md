@@ -93,6 +93,8 @@ It writes "6", with a token probability of 55%. (The numbers are an example.)
 | E-invoice data | 99% | – |
 | Your template | 95% | – |
 | Page layout, no AI model | 92% | – |
+| Your template on a scan | 88% | – |
+| Page layout on a scan, no AI model | 80% | – |
 | Text of a digital PDF, read by the text model. Also Surya, PaddleOCR and MinerU on a digital PDF | 85% | Not used |
 | Qwen3.5, Qwen3-VL | 80% | **Used, can only lower the chance** |
 | Gemma and older Qwen-VL | 80% | Not used |
@@ -125,7 +127,7 @@ A model gives a text and, at best, its own opinion. Everything below is added by
 
 | Added | What it does |
 |---|---|
-| Twelve checks | Each one weighed by the chance that a wrong value passes it by coincidence |
+| Thirteen checks | Each one weighed by the chance that a wrong value passes it by coincidence |
 | Doubt only | The model's confidence can lower a chance and never raise it |
 | A second, different reader | Tesseract, on scans |
 | Learning | Your checks correct the calculated chance, counted per invoice |
@@ -178,6 +180,7 @@ These are starting values, chosen by reasoning. [Your checks](#it-learns-from-yo
 | Quantity × price − discount = amount | `product` | 97% | 3% |
 | Read from the place you confirmed | `template` | 98% | 5% |
 | A supplier you confirmed before | `known` | 90% | 5% |
+| The enlarged field reads the same, on scans | `again` | 90% | 40% |
 | The check digit of the ΑΦΜ is right | `digit` | 100% | 10% |
 | A second reader found it too | `second` | 80% | 12% |
 | Beside its own label | `label` | 95% | 25% |

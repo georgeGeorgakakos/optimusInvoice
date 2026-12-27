@@ -91,6 +91,7 @@ export function CommandPalette({
     { icon: Database, label: "Knowledge base", path: "/knowledge-base" },
     { icon: Database, label: "Ask your invoices", path: "/ask" },
     { icon: Database, label: "Accuracy", path: "/accuracy" },
+    { icon: Database, label: "About the research", path: "/about" },
     { icon: Database, label: "Test bench", path: "/test-bench" },
     { icon: Settings, label: "Configuration", path: "/configuration" },
     { icon: Building2, label: "Corporate details", path: "/settings/client-profile" },

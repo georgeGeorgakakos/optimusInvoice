@@ -218,7 +218,7 @@ Python: PDF text, layout, OCR. **11 entries.**
 | [**pypdfium2 (PDFium)**](https://github.com/pypdfium2-team/pypdfium2) | 4.30 | Apache-2.0 or BSD-3-Clause | Page pictures, cutting a PDF into invoices, removing wrong hidden text | page_splitter.py, desktop/python-shims/ | ✅ Yes |
 | [**pdf2image**](https://github.com/Belval/pdf2image) | 1.17 | MIT | Turns pages into pictures for the vision models. It starts Poppler | qwen35_engine.py, qwen3vl_engine.py, vlm_service.py | ✅ Yes |
 | [**Poppler**](https://poppler.freedesktop.org) | Debian package | GPL-2.0 | The program behind pdf2image. The desktop app uses PDFium instead | every engine container | ✅ Yes [ⓘ](#before-you-give-it-to-a-customer) |
-| [**Tesseract with Greek**](https://github.com/tesseract-ocr/tesseract) | 5 | Apache-2.0 | Quick text of a scan, only to find where an invoice starts | page_splitter.py, vlm-service/Dockerfile | ✅ Yes |
+| [**Tesseract with Greek**](https://github.com/tesseract-ocr/tesseract) | 5 | Apache-2.0 | Words and places of a scan, for Template Studio, the page layout and finding where an invoice starts. The desktop app has it as WebAssembly (tesseract.js-core 6.1.2) | page_splitter.py, vlm-service/Dockerfile | ✅ Yes |
 | [**ZXing-C++**](https://github.com/zxing-cpp/zxing-cpp) | 2.2 or newer, 3.2.2 on the desktop | Apache-2.0 | QR codes of e-invoicing services | page_splitter.py | ✅ Yes |
 | [**Pillow**](https://python-pillow.github.io) | 10, 11 on the desktop | MIT-CMU | Works with the page pictures | page_splitter.py, vlm_service.py | ✅ Yes |
 | [**httpx**](https://www.python-httpx.org) | 0.28 | BSD-3-Clause | Calls the model servers, and stops them | vlm_service.py, qwen35_engine.py, qwen3vl_engine.py, llama_http.py | ✅ Yes |

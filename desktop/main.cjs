@@ -49,7 +49,7 @@ function settings() {
     const file = path.join(home, "settings.env");
     if (!fs.existsSync(file)) {
         fs.writeFileSync(file, "# Optional settings, one KEY=VALUE per line. Restart the app after a change.\n"
-            + "# OPTIMUSDB_URL=http://localhost:8089   use an OptimusDB node instead of the built-in database\n"
+            + "# To share approved invoices with other locations, open Locations in the app. It writes the lines here.\n"
             + "# HTTPS_PROXY=http://proxy.company.local:8080\n"
             + "# ADDONS_CATALOG=C:\\models.json          offer other models (see docs/DESKTOP.md)\n");
         return {};
@@ -85,7 +85,9 @@ async function startServer(key) {
         OPTIMUS_PYTHON: python, OPTIMUS_PYTHON_DIR: path.join(parts, "reader"), OPTIMUS_PYTHONPATH: path.join(parts, "reader", "shims"),
         LLAMA_SERVER: path.join(parts, "llama", WIN ? "llama-server.exe" : "llama-server"),
         VLM_SERVICE_URL: `http://127.0.0.1:${reader}`, READER_PORT: String(reader), MODEL_GATEWAY_PORT: String(gateway),
-        TEXT_SERVICE_URL: `http://127.0.0.1:${gateway}/text`, QWEN35_SERVICE_URL: `http://127.0.0.1:${gateway}/vision`,
+        TEXT_SERVICE_URL: `http://127.0.0.1:${gateway}/text`, QWEN35_SERVICE_URL: `http://127.0.0.1:${gateway}/vision`, EMBED_SERVICE_URL: `http://127.0.0.1:${gateway}/meaning`,
+        ...(fs.existsSync(path.join(parts, "ocr", "worker.mjs")) ? { OPTIMUS_OCR_DIR: path.join(parts, "ocr"), OCR_SERVICE_URL: `http://127.0.0.1:${gateway}/ocr` } : {}),
+        OPTIMUS_SETTINGS: at("settings.env"),
     };
     return new Promise((ok, no) => {
         server = spawn(process.execPath, ["--disable-warning=ExperimentalWarning", path.join(parts, "server", "index.mjs")], {

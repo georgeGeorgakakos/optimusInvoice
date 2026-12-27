@@ -39,13 +39,15 @@ CHECKS = {
     "digit":    (1.0, 0.1),     # check digit of the ΑΦΜ
     "template": (0.98, 0.05),   # the place that a person confirmed for this supplier
     "known":    (0.9, 0.05),    # a supplier that was confirmed before
+    "again":    (0.9, 0.4),     # the same OCR read it in another picture of the page. Weak: it can make the same mistake twice
     "second":   (0.8, 0.12),    # another reader found the same value on the page
     "printed":  (0.97, 0.35),   # the value is printed on the page. Weak: it can be another field's value
     "label":    (0.95, 0.25),   # beside its own label
 }
-START = {"e_invoice": 0.99, "supplier_template": 0.95, "auto_layout": 0.92, "text": 0.85, "vision": 0.8, "ocr": 0.72}
+START = {"e_invoice": 0.99, "supplier_template": 0.95, "auto_layout": 0.92, "scan_template": 0.88, "scan_layout": 0.8, "text": 0.85, "vision": 0.8, "ocr": 0.72}
 KIND = {"invoice_number": "id", "invoice_date": "id", "supplier_vat": "id", "supplier_name": "name", "net_total": "money", "vat_total": "money", "grand_total": "money"}
 SURETY = {"invoice_number": "invoiceNumber", "invoice_date": "invoiceDate", "supplier_vat": "vatNumber", "supplier_name": "name", "net_total": "subtotal", "vat_total": "vat", "grand_total": "total"}
+PLACED, LABELLED = ("supplier_template", "scan_template"), ("auto_layout", "scan_layout")      # read from the place on the page
 CAP = 0.999         # nothing but a real proof goes above
 
 
@@ -94,7 +96,7 @@ class _Page:
 
 def _reader(method: str, digital: bool) -> str:
     m = method or ""
-    if m.split(" ")[0] in ("e_invoice", "supplier_template"):
+    if m.split(" ")[0] in ("e_invoice", "supplier_template", "scan_template", "scan_layout"):
         return m.split(" ")[0]
     if m.startswith("auto_layout"):
         return "auto_layout"
@@ -161,14 +163,14 @@ def assess(inv: Dict[str, Any], text: str, second: str = "", facts: Optional[Dic
             checks.append(("party", x != client if client else None))
         if known and kind != "money":
             checks.append(("known", True))
-        if reader == "supplier_template" and key not in unsure:
+        if reader in PLACED and key not in unsure:
             checks.append(("template", True))
-        elif reader == "auto_layout":
+        elif reader in LABELLED:
             checks.append(("label", True if key not in unsure else None))
         elif not page.empty:
             checks.append(("printed", page.has(key, x)))
         if not other.empty:
-            checks.append(("second", True if other.has(key, x) else None if kind == "name" else False))
+            checks.append(("again" if reader.startswith("scan_") else "second", True if other.has(key, x) else None if kind == "name" else False))
         p, used = judge(begin(key), checks, bool(proven))
         out.append({"key": key, "kind": kind, "value": x, "p": p, "checks": used})
 
@@ -179,9 +181,9 @@ def assess(inv: Dict[str, Any], text: str, second: str = "", facts: Optional[Dic
             off *= 1 - (_num(li.get(d)) or 0) / 100
         product = None if None in (q, price, amount) or not amount else abs(q * price * off - amount) <= max(0.021, 0.006 * abs(q))
         xml = facts.get("source") == "xml" and "lines" in facts
-        seen = page.has("line", amount) if not page.empty and amount and reader not in ("supplier_template", "auto_layout") else None
-        checks = ([("xml", True)] if xml else []) + [("product", product), ("lines", fits), ("template", True if reader == "supplier_template" else None), ("printed", seen),
-                                                     ("second", True if not other.empty and amount and other.has("line", amount) else None)]
+        seen = page.has("line", amount) if not page.empty and amount and reader not in PLACED + LABELLED else None
+        checks = ([("xml", True)] if xml else []) + [("product", product), ("lines", fits), ("template", True if reader in PLACED else None), ("printed", seen),
+                                                     ("again" if reader.startswith("scan_") else "second", True if not other.empty and amount and other.has("line", amount) else None)]
         if product is False and not xml:       # the amount can be right, but then the quantity or the price is not
             checks = [("product", False)]
         p, used = judge(begin(None, i), checks, xml)
