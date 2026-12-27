@@ -1,4 +1,5 @@
 /** TestBench.tsx — every engine reads the same checked invoices: time, accuracy, and which one is really better. */
+import Speed from "@/components/bench/Speed";
 import DashboardLayout from "@/components/DashboardLayout";
 import { Button } from "@/components/ui/button";
 import { trpc } from "@/lib/trpc";
@@ -37,6 +38,7 @@ export default function TestBench() {
                 </header>
                 {isLoading && <p className="flex items-center gap-2"><Loader2 className="h-4 w-4 animate-spin" /> Loading</p>}
                 {error && <p role="alert" className="text-red-700">{error.message}</p>}
+                <Speed />
                 {data && !open && <Setup data={data} onStarted={setChosen} />}
                 {data && id !== null && <Results id={id} />}
                 {data && data.runs.length > 1 && (

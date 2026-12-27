@@ -72,6 +72,8 @@ services:
       MAX_PAGES: "10"
       SURYA_LANGS: "el,en"
       SEMANTIC_ENABLED: "1"
+      # A clear scan with one doubtful field: person = show it at once, model = read it again (minutes)
+      AUTO_SCAN_CHECK: "${AUTO_SCAN_CHECK:-person}"
       SEMANTIC_MODEL: "qwen2.5:3b"
       SEMANTIC_TIMEOUT: "120"
       LLAMA_N_THREADS: "10"
@@ -384,6 +386,9 @@ services:
       OPTIMUSDB_CONTEXT: "${OPTIMUSDB_CONTEXT:-swarmkb}"
       OPTIMUSDB_TOKEN: "${OPTIMUSDB_TOKEN:-}"
       OPTIMUSDB_TABLE_PREFIX: "${OPTIMUSDB_TABLE_PREFIX:-oi_}"
+      # A name for this location turns sharing on (page Locations). Empty = off.
+      SITE_ID: "${SITE_ID:-}"
+      SITE_NAME: "${SITE_NAME:-}"
       VLM_SERVICE_URL: "http://vlm:8100"
       JWT_SECRET: "${JWT_SECRET:-change-me-in-production-generate-64-char-hex}"
       VLM_ENGINE: "${VLM_ENGINE:-auto}"
@@ -391,7 +396,7 @@ services:
       SEARCH_MIN_SIMILARITY: "${SEARCH_MIN_SIMILARITY:-0.5}"
       BUSINESS_PORTAL_API_KEY: "${BUSINESS_PORTAL_API_KEY:-}"
     volumes:
-      - uploads:/app/uploads
+      - uploads-data:/app/data/uploads
       - extractions:/app/extractions   # extraction JSON exports (Extractions page); survive app rebuilds
       - type: bind
         source: ./data/client_profiles
@@ -415,7 +420,7 @@ volumes:
   mysql-data:
   vlm-cache:
   llama-models:
-  uploads:
+  uploads-data:
 
 networks:
   optimus:

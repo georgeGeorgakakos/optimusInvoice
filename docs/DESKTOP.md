@@ -6,9 +6,9 @@ One installer per system. No Docker, Node.js, Python or database server on the P
 
 | System | File | Install |
 |---|---|---|
-| Windows 10/11, 64-bit | `OptimusInvoice-1.0.13-win-x64.exe` | Double-click. No administrator rights needed. |
-| Ubuntu, Debian | `OptimusInvoice-1.0.13-linux-amd64.deb` | `sudo apt install ./OptimusInvoice-1.0.13-linux-amd64.deb` |
-| Other Linux | `OptimusInvoice-1.0.13-linux-x86_64.AppImage` | `chmod +x` the file and start it |
+| Windows 10/11, 64-bit | `OptimusInvoice-1.0.14-win-x64.exe` | Double-click. No administrator rights needed. |
+| Ubuntu, Debian | `OptimusInvoice-1.0.14-linux-amd64.deb` | `sudo apt install ./OptimusInvoice-1.0.14-linux-amd64.deb` |
+| Other Linux | `OptimusInvoice-1.0.14-linux-x86_64.AppImage` | `chmod +x` the file and start it |
 
 The Windows installer is not signed yet, so Windows shows "unknown publisher". A code-signing certificate removes that.
 

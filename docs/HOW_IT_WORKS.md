@@ -68,7 +68,7 @@ Step by step in the code:
 | # | What happens | Function | File |
 |---|---|---|---|
 | 1 | The PDF is stored and the invoice is queued | `invoices.upload` → `storagePut()`, `createInvoice()`, `enqueueInvoice()` | `routers.ts`, `storage.ts`, `invoiceDb.ts` |
-| 2 | The worker takes it | `claimNextQueuedInvoice()` | `queueWorker.ts`, `invoiceDb.ts` |
+| 2 | The quick lane takes it, and the model lane if that is not enough ([why](SPEED.md#two-lanes)) | `claimNextQueuedInvoice()` | `queueWorker.ts`, `invoiceDb.ts` |
 | 3 | The pipeline starts, with Stop ready | `runStoppable()` → `processInvoiceById()` | `stopping.ts`, `invoiceProcessor.ts` |
 | 4 | The PDF goes to the reading service | `classifyAndExtract()` → `POST /extract-pdf` | `python-integration.ts` |
 | 5 | The document type is decided (invoice, credit note, CMR, dispatch note, other) | `detectDocumentType()` | `python-integration.ts` |
@@ -136,7 +136,7 @@ The engine is chosen under Configuration. The app sends its name with each PDF, 
 | `qwen_vl_local` | `qwen-vl:8400` | `POST /extract-pdf` | invoice |
 | `gemma_vl_local` | `gemma-vl:8500` | `POST /extract-pdf` | invoice |
 
-`vlm` reads one invoice at a time. A template is tried first with every engine.
+`vlm` runs one model at a time. Invoices that need no model are read beside it ([two lanes](SPEED.md#two-lanes)). A template is tried first with every engine.
 
 ## 5. Every action and its calls
 

@@ -15,6 +15,7 @@
  */
 
 import { StoppedError, stopSignal, throwIfStopped } from "./stopping";
+import { NeedsModel } from "./lanes";
 import { spawn } from "child_process";
 import path from "path";
 import fs from "fs/promises";
@@ -315,8 +316,8 @@ async function isVlmAvailable(): Promise<boolean> {
   return status?.status === "ok";
 }
 
-/** Why the desktop app could not read the last document. Shown to the user. */
-let problem: string | null = null;
+/** Why this document could not be read. Shown to the user. One object per call: two invoices are read at a time. */
+interface Why { problem: string | null }
 
 /**
  * Sends a form to the extraction service and waits for the whole answer. The service says
@@ -377,7 +378,9 @@ async function getVlmOcrText(
     pdfPath: string,
     engine: string = VLM_ENGINE,
     useNativeText: boolean = false,
-    layoutTemplates: string = ""
+    layoutTemplates: string = "",
+    why: Why = { problem: null },
+    quick = false
 ): Promise<{
   text: string;
   engine: string;
@@ -388,6 +391,9 @@ async function getVlmOcrText(
   reasoning?: string;
   elapsedSeconds?: number | null;
   layoutTemplate?: LayoutTemplateResult | null;
+  steps?: Record<string, number> | null;
+  tokens?: Record<string, number | null> | null;
+  scan?: boolean | null;
 } | null> {
   if (!VLM_ENABLED) return null;
 
@@ -404,6 +410,7 @@ async function getVlmOcrText(
     form.append("doc_type", "auto");
     form.append("engine", engine);
     form.append("extract_invoice", "1");
+    if (quick) form.append("quick", "1");
     form.append("use_native_text", useNativeText ? "1" : "0");
     // Active supplier templates (Template Studio). The service picks the one whose
     // ΑΦΜ is printed on the invoice.
@@ -442,7 +449,8 @@ async function getVlmOcrText(
     }
 
     const result = (await res.json()) as any;
-    problem = result.problem ?? null;
+    if (result.needs) throw new NeedsModel(result.needs === "question" ? "question" : "model");
+    why.problem = result.problem ?? null;
     const allResults = result.engines || {};
     const totalPages = result.total_pages || 1;
     const bestText: string = result.ocr_text || "";
@@ -479,6 +487,7 @@ async function getVlmOcrText(
         // (engine inference + its own pre/post-processing). Shown in the UI.
         elapsedSeconds: typeof result.elapsed_seconds === "number" ? result.elapsed_seconds : null,
         layoutTemplate: result.layout_template ?? null,
+        steps: result.steps ?? null, tokens: result.tokens ?? null, scan: result.scan ?? null,
       };
     } else {
       console.warn(
@@ -487,7 +496,7 @@ async function getVlmOcrText(
       return null;
     }
   } catch (err: any) {
-    if (err instanceof StoppedError) {
+    if (err instanceof StoppedError || err instanceof NeedsModel) {
       throw err;
     } else if (err?.name === "AbortError") {
       console.warn(`[VLM] Request timed out`);
@@ -497,7 +506,7 @@ async function getVlmOcrText(
     // The next try would take as long. "Template Studio" in the message also tells the queue not to repeat it.
     const late = /timed out after (\d+)ms/.exec(err?.message ?? "");
     if (late) {
-      problem = `The model needed more than ${Math.round(Number(late[1]) / 60000)} minutes, so the reading was stopped. ` +
+      why.problem = `The model needed more than ${Math.round(Number(late[1]) / 60000)} minutes, so the reading was stopped. ` +
           "Place this supplier's fields once in Template Studio, and its invoices are read without a model.";
     }
     return null;
@@ -906,7 +915,8 @@ export async function classifyAndExtract(
     pdfPath: string,
     engineOverride?: string,
     useNativeText: boolean = false,
-    invoiceId?: number
+    invoiceId?: number,
+    quick = false
 ): Promise<{ classification: ClassificationResult; extraction: any }> {
   // ── 1. Require VLM — wait briefly for readiness, else DEFER (no fail) ─────
   // On host sleep/resume vlm needs minutes to reload models. requireVlmReady()
@@ -925,15 +935,18 @@ export async function classifyAndExtract(
 
   // ── 2. Send PDF to VLM — request structured invoice fields in one call ───
   const { getActiveTemplatesPayload } = await import("./layoutTemplateDb");
+  const why: Why = { problem: null };
   const vlmResult = await getVlmOcrText(
       pdfPath,
       engineOverride ?? VLM_ENGINE,
       useNativeText,
-      await getActiveTemplatesPayload(invoiceId)
+      await getActiveTemplatesPayload(invoiceId),
+      why,
+      quick
   );
 
   throwIfStopped();
-  if (!vlmResult && problem) throw new Error(problem);
+  if (!vlmResult && why.problem) throw new Error(why.problem);
   if (!vlmResult || vlmResult.text.trim().length < 20) {
     throw new Error(
         "[VLM] SLM returned no usable text for " +
@@ -1076,6 +1089,7 @@ export async function classifyAndExtract(
     _vlm_raw_text: vlmResult.text,
     _vlm_structured: vlmResult.structured ?? null,
     _vlm_elapsed_s: (vlmResult as any).elapsedSeconds ?? null,
+    _steps: vlmResult.steps ?? null, _tokens: vlmResult.tokens ?? null, _scan: vlmResult.scan ?? null,
     _layout_template: vlmResult.layoutTemplate ?? null,
   };
 

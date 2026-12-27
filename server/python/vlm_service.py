@@ -24,6 +24,7 @@ import logging
 import os
 import re
 import threading
+from contextvars import ContextVar
 import time
 from contextlib import asynccontextmanager
 from enum import Enum
@@ -297,6 +298,19 @@ app.include_router(layout_router)
 # so concurrent uploads queue up instead of failing with connection errors.
 # (Gemma is also single-threaded; we share the same semaphore.)
 _extraction_sem = asyncio.Semaphore(1)
+# Reading by template, layout or OCR needs one core and no model, so it does not wait for one.
+_quick_sem = asyncio.Semaphore(max(1, int(os.getenv("QUICK_AT_ONCE", "2"))))
+_QUICK: ContextVar[bool] = ContextVar("quick", default=False)
+_STEPS: ContextVar[Optional[Dict[str, float]]] = ContextVar("steps", default=None)
+# A clear scan with one doubtful field: "person" shows it at once with the field marked,
+# "model" reads the whole page again with a model, which takes minutes.
+SCAN_CHECK = os.getenv("AUTO_SCAN_CHECK", "person").strip().lower()
+
+
+def _took(name: str, since: float) -> None:
+    steps = _STEPS.get()
+    if steps is not None:
+        steps[name] = round(steps.get(name, 0) + time.perf_counter() - since, 2)
 
 
 # --------------------------- schemas ----------------------------------------
@@ -823,6 +837,7 @@ async def extract_pdf(
         layout_templates: str        = Form(""),   # JSON list of active supplier templates (Template Studio)
         knowledge:        str        = Form(""),   # JSON list: what people taught the app (reading_knowledge.py)
         bench:            str        = Form(""),   # Test bench: app | layout | text | raw (see _bench)
+        quick:            str        = Form(""),   # "1": only what needs no model. {"needs": …} when that is not enough
 ):
     """
     Primary endpoint called by python-integration.ts.
@@ -832,7 +847,9 @@ async def extract_pdf(
     """
     # Queue concurrent requests — Qwen is single-threaded CPU inference
     # Callers wait here instead of getting "fetch failed" connection errors
-    async with _extraction_sem:
+    fast = quick == "1" and not bench
+    _QUICK.set(fast)
+    async with _quick_sem if fast else _extraction_sem:
         if await request.is_disconnected():     # gave up while waiting here
             return _not_read("The request was cancelled")
         # The app closes the connection for its Stop button and its time limit. Without
@@ -852,6 +869,19 @@ async def extract_pdf(
         return work.result()
 
 
+@app.post("/speed/threads")
+async def speed_threads(counts: str = Form(""), keep: str = Form("1")):
+    """How quick the text model is with each number of threads. The quickest is used from now on."""
+    cores = os.cpu_count() or 4
+    wanted = sorted({int(x) for x in re.findall(r"\d+", counts)} or {max(1, round(cores * f)) for f in (0.34, 0.5, 0.67, 0.84, 1)})
+    wanted = [n for n in wanted if 1 <= n <= 2 * cores][:10]
+    async with _extraction_sem:
+        try:
+            return {"cores": cores, **await _in_thread(get_extractor().tune, wanted, keep == "1")}
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc))
+
+
 class Stopped(BaseException):
     """Not an Exception, so that no fallback catches it."""
 
@@ -864,7 +894,8 @@ async def _in_thread(fn, *args, interrupt: bool = False):
     """
     lock, thread = threading.Lock(), {}
     engines = []
-    for name in ("qwen35_engine", "qwen3vl_engine"):
+    quick = _QUICK.get()            # runs beside a model that reads another invoice: leave that one alone
+    for name in () if quick else ("qwen35_engine", "qwen3vl_engine"):
         try:
             engines.append(importlib.import_module(name))
         except ImportError:         # the desktop app has only one of them
@@ -885,7 +916,8 @@ async def _in_thread(fn, *args, interrupt: bool = False):
         return await asyncio.shield(job)
     except asyncio.CancelledError:
         for _ in range(12):
-            get_extractor().stop()
+            if not quick:
+                get_extractor().stop()
             for e in engines:
                 e.STOP.set()
             with lock:
@@ -943,8 +975,18 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
         templates = json.loads(layout_templates) if layout_templates else []
     except ValueError:
         known, templates = [], []
+    steps: Dict[str, float] = {}
+    _STEPS.set(steps)
     inside = await _in_thread(einvoice.read, pdf_bytes)
-    page = await _in_thread(page_splitter.header_facts, pdf_bytes, known)
+    # A scan is read twice, on purpose: the second reading checks the first. Both run at the same time.
+    since = time.perf_counter()
+    words = asyncio.ensure_future(_in_thread(scan_text.with_text, pdf_bytes)) if not (inside and inside["complete"]) and (templates or engine == "auto" and AUTO_READ) else None
+    try:
+        page = await _in_thread(page_splitter.header_facts, pdf_bytes, known)
+    finally:
+        if words:
+            await asyncio.wait({words})
+    _took("page", since)
     facts = page["facts"]
     if inside:
         v = reliability.values(inside["invoice"])
@@ -958,6 +1000,8 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
                   "elapsed_seconds": seconds, "total_pages": None, "error": None, "invoice": inside["invoice"]}
     else:
         result = await _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_native_text, layout_templates, knowledge)
+    if result.get("needs"):
+        return result
     inv = result.get("invoice") or result.get("structured")       # vision engines answer with "structured"
     if isinstance(inv, dict) and inv:
         try:
@@ -983,6 +1027,12 @@ async def _do_extract_pdf(file, engine, doc_type, extract_invoice, use_native_te
             log.info("[Reliability] %s: %d%% of %d values expected right%s", rel["reader"], inv["confidence"], len(rel["fields"]), f", proven by {facts['source']}" if facts else "")
         except Exception as exc:
             log.warning("[Reliability] not calculated: %s", exc)
+    told = (inv.get("_semantic_tokens") or {}) if isinstance(inv, dict) else {}
+    if told:
+        steps["model_read"], steps["model_write"] = told.get("read_seconds") or 0, told.get("write_seconds") or 0
+        result["tokens"] = {k: told.get(k) for k in ("prompt_tokens", "completion_tokens", "gen_tok_per_s")}
+    steps["all"] = round(time.perf_counter() - t0, 2)
+    result["steps"] = steps
     return result
 
 
@@ -1004,8 +1054,9 @@ async def _bench(file, engine: str, mode: str, layout_templates: str, knowledge:
     "available": False means that this engine did not read it: it is not running, or another one
     stepped in. That is not a mistake of the engine, so it must not count as one.
     """
+    scan_text.forget()
     t0 = time.perf_counter()
-    inv, problem, available, used = None, None, True, engine
+    inv, problem, available, used, scan = None, None, True, engine, None
     if mode == "app":
         result = await _do_extract_pdf(file, "auto", "auto", "1", "0", layout_templates, knowledge)
         inv, used = result.get("invoice") or result.get("structured"), (result.get("engines_used") or ["none"])[0]
@@ -1016,7 +1067,8 @@ async def _bench(file, engine: str, mode: str, layout_templates: str, knowledge:
         pdf_bytes = await _in_thread(page_splitter.without_bad_text, await file.read())
         if mode == "layout":
             used = "pdf_layout"
-            auto = await _in_thread(read_auto, pdf_bytes)
+            view, scan = await _in_thread(scan_text.with_text, pdf_bytes)
+            auto = await _in_thread(read_auto, view)
             inv = auto["invoice"] if auto and auto["complete"] else None
             problem = None if inv else "The page alone does not prove the values"
         elif mode == "text" and len(_extract_native_text(pdf_bytes).strip()) <= 50:
@@ -1035,7 +1087,7 @@ async def _bench(file, engine: str, mode: str, layout_templates: str, knowledge:
     inv = inv if isinstance(inv, dict) else {}
     lines = [{k: reliability._num(li.get(n)) for k, n in (("quantity", "quantity"), ("price", "unitPrice"), ("amount", "totalPrice"))}
              for li in inv.get("lineItems") or [] if isinstance(li, dict)]
-    return {"bench": {"answered": bool(inv), "available": available, "engine": used, "seconds": seconds, "problem": problem if not inv else None,
+    return {"bench": {"answered": bool(inv), "available": available, "engine": used, "seconds": seconds, "scan": scan, "problem": problem if not inv else None,
                       "values": reliability.values(inv) if inv else {}, "lines": lines}}
 
 
@@ -1071,7 +1123,9 @@ async def _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_nati
     if extract_invoice.lower() in ("1", "true", "yes") and (templates or engine == "auto" and AUTO_READ):
         view, scan = await _in_thread(scan_text.with_text, pdf_bytes)
     if templates and extract_invoice.lower() in ("1", "true", "yes"):
+        since = time.perf_counter()
         direct, used = await _in_thread(kn.run, known, view, read_direct, view, templates)
+        _took("template", since)
         if direct:
             direct["info"]["knowledge"] = used
         if direct:
@@ -1094,14 +1148,22 @@ async def _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_nati
     partly: Optional[Dict[str, Any]] = None
     if engine == "auto" and AUTO_READ and extract_invoice.lower() in ("1", "true", "yes"):
         loop = asyncio.get_event_loop()
+        since = time.perf_counter()
         auto, used = await _in_thread(kn.run, known, view, read_auto, view)
+        _took("layout", since)
         if auto:
             auto["info"]["knowledge"] = used
         invoice, note = (auto["invoice"], "No AI model was needed") if auto and auto["complete"] else (None, "")
         if scan and auto and not auto["complete"]:
-            # Lines and amounts are proven, but OCR can misread a name or a number. A model that sees the page is better.
+            # Lines and amounts are proven, but OCR can misread a name or a number.
+            if SCAN_CHECK != "model":
+                log.info("[Auto] finished without a model, a person checks the marked fields of this scan")
+                return {**_partly_read(auto, t0), "scan": True}
             partly, auto = auto, None
         if auto and auto.get("ask") and get_extractor().is_loaded():
+            if _QUICK.get():
+                return {"needs": "question"}
+            since = time.perf_counter()
             def ask(system, prompt, schema):
                 return get_extractor().ask(system, prompt, schema, seconds=AUTO_ASK_SECONDS)
             try:
@@ -1109,6 +1171,7 @@ async def _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_nati
                 note = "The model was asked only for the number, the date and the names"
             except Exception as exc:
                 log.warning(f"[Auto] short question: {exc}")
+            _took("question", since)
         if auto and not invoice:
             # The full extraction would take minutes to read again what is already proven.
             log.info("[Auto] finished without the model, a person checks the header")
@@ -1129,6 +1192,9 @@ async def _read_pdf(file, pdf_bytes, engine, doc_type, extract_invoice, use_nati
                 "invoice":           invoice,
                 "layout_template":   auto["info"],
             }
+
+    if _QUICK.get():
+        return {"needs": "model"}
 
     if LIGHT:
         import qwen35_engine

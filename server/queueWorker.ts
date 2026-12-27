@@ -27,7 +27,8 @@
  *   exhausts the retry cap and never marks an invoice 'failed'.
  *
  * CONCURRENCY
- *   Defaults to 1 (WORKER_CONCURRENCY=1) — correct for a CPU-only box where a
+ *   Two lanes (lanes.ts). The quick lane reads what needs no model, WORKER_QUICK=2 at a time.
+ *   The model lane defaults to 1 (WORKER_CONCURRENCY=1) — correct for a CPU-only box where a
  *   single invoice already saturates the cores (e.g. LLAMA_N_THREADS=10 of 12).
  *   Running multiple heavy VLM jobs at once would be the SAME total time or
  *   slower, plus OOM risk. The knob exists for a future GPU/bigger box: raise it
@@ -47,6 +48,7 @@
 
 import {
     claimNextQueuedInvoice,
+    passToModel,
     setInvoiceProgress,
     requeueInvoice,
     requeueInvoiceNoPenalty,
@@ -56,11 +58,13 @@ import {
     getInvoiceById,
 } from "./invoiceDb";
 import { processInvoiceById } from "./invoiceProcessor";
+import { forgetLane, NeedsModel, sendToModel, sleepOrWake } from "./lanes";
 import { isStopped, pause, runStoppable } from "./stopping";
 import { saveWhatWasFound } from "./actionNeeded";
 
 // ── Tunables (env-overridable) ───────────────────────────────────────────────
 const CONCURRENCY = Math.max(1, parseInt(process.env.WORKER_CONCURRENCY || "1", 10));
+const QUICK = Math.max(1, parseInt(process.env.WORKER_QUICK || "2", 10));
 // How long a claim-loop sleeps when the queue is empty before polling again.
 const IDLE_MS = Math.max(500, parseInt(process.env.WORKER_IDLE_MS || "2000", 10));
 // Max attempts per invoice before it's marked 'failed' for good. The claim
@@ -96,10 +100,10 @@ function isVlmNotReady(err: any): boolean {
  * One claim-and-process cycle. Returns true if it processed (or attempted) an
  * invoice, false if the queue was empty (caller should idle).
  */
-async function processOne(workerLabel: string): Promise<boolean> {
+async function processOne(workerLabel: string, lane: "quick" | "model"): Promise<boolean> {
     let claim: { id: number; userId: number } | null = null;
     try {
-        claim = await claimNextQueuedInvoice();
+        claim = await claimNextQueuedInvoice(lane);
     } catch (err: any) {
         log(`${workerLabel} claim error: ${err?.message ?? err}`);
         return false; // treat as empty; back off
@@ -108,7 +112,7 @@ async function processOne(workerLabel: string): Promise<boolean> {
     if (!claim) return false; // queue empty
 
     const { id, userId } = claim;
-    await runStoppable(id, () => processClaimed(workerLabel, id, userId));
+    await runStoppable(id, () => processClaimed(workerLabel, id, userId, lane === "quick"));
     return true;
 }
 
@@ -121,7 +125,7 @@ async function finishStopped(workerLabel: string, id: number): Promise<boolean> 
     return true;
 }
 
-async function processClaimed(workerLabel: string, id: number, userId: number): Promise<boolean> {
+async function processClaimed(workerLabel: string, id: number, userId: number, quick: boolean): Promise<boolean> {
     log(`${workerLabel} claimed invoice #${id} (user ${userId})`);
 
     try {
@@ -130,11 +134,18 @@ async function processClaimed(workerLabel: string, id: number, userId: number): 
         // (completed / review_needed) itself.
         const result = await processInvoiceById(id, userId, async (message) => {
             await setInvoiceProgress(id, message);
-        });
+        }, quick);
+        forgetLane(id);
         log(`${workerLabel} invoice #${id} → ${result.finalStatus} (engine: ${result.engine ?? "?"})`);
         return true;
     } catch (err: any) {
-        if (await finishStopped(workerLabel, id)) return true;
+        if (await finishStopped(workerLabel, id)) { forgetLane(id); return true; }
+        if (err instanceof NeedsModel) {
+            log(`${workerLabel} invoice #${id} needs the model (${err.need === "question" ? "a short question" : "full reading"})`);
+            sendToModel(id, err.need);
+            await passToModel(id);
+            return true;
+        }
         const message = err?.message ?? String(err);
 
         // ── VLM still warming up → DEFER, don't fail ─────────────────────────
@@ -195,19 +206,19 @@ async function processClaimed(workerLabel: string, id: number, userId: number): 
  * A single claim-loop. We run CONCURRENCY of these in parallel. Each loops
  * forever (until stopped): process one if available, otherwise idle.
  */
-function startLoop(workerLabel: string) {
+function startLoop(workerLabel: string, lane: "quick" | "model") {
     let stopped = false;
     const tick = async () => {
         while (!stopped) {
             let didWork = false;
             try {
-                didWork = await processOne(workerLabel);
+                didWork = await processOne(workerLabel, lane);
             } catch (err: any) {
                 log(`${workerLabel} unexpected loop error: ${err?.message ?? err}`);
             }
             if (!didWork) {
                 // Queue empty (or transient error) → idle before polling again.
-                await new Promise(r => setTimeout(r, IDLE_MS));
+                await sleepOrWake(IDLE_MS);
             }
         }
         log(`${workerLabel} stopped`);
@@ -241,10 +252,11 @@ export async function startQueueWorker(): Promise<{ stop: () => void }> {
         log(`Startup recovery error (non-fatal): ${err?.message ?? err}`);
     }
 
-    log(`Starting ${CONCURRENCY} worker loop(s) — idle ${IDLE_MS}ms, maxRetries ${MAX_RETRIES}`);
+    log(`Starting ${QUICK} quick and ${CONCURRENCY} model loop(s) — idle ${IDLE_MS}ms, maxRetries ${MAX_RETRIES}`);
     for (let i = 0; i < CONCURRENCY; i++) {
-        loopHandles.push(startLoop(`w${i + 1}`));
+        loopHandles.push(startLoop(`w${i + 1}`, "model"));
     }
+    for (let i = 0; i < QUICK; i++) loopHandles.push(startLoop(`q${i + 1}`, "quick"));
 
     return { stop: stopQueueWorker };
 }

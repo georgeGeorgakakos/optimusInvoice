@@ -367,6 +367,22 @@ def _show(v: float) -> str:
     return f"{v:,.2f}".replace(",", " ").replace(".", ",").replace(" ", ".")
 
 
+def third_total(net: Optional[float], vat: Optional[float], total: Optional[float], printed: List[float]) -> Optional[Tuple[str, float]]:
+    """
+    One of the three totals of a scan was misread. The net total is proven by the lines, and one of the
+    others is exactly net × a VAT rate: then the last one is certain too. `printed`: the rates on the lines.
+    """
+    if not net or net < 5:
+        return None
+    for r in [r for r in VAT_RATES if r and (not printed or r in printed)]:
+        due = round(net * r / 100 + 1e-9, 2)
+        if total is not None and abs(net + due - total) <= 0.011:
+            return "vat_total", round(total - net, 2)
+        if vat is not None and abs(due - vat) <= 0.011:
+            return "grand_total", round(net + vat, 2)
+    return None
+
+
 def read_document(pdf, template: Dict[str, Any]) -> Dict[str, Any]:
     """Lines and fields. `trusted`: the lines are proven. `complete`: everything is."""
     fields = read_fields(pdf, template.get("fields") or [])
@@ -378,6 +394,12 @@ def read_document(pdf, template: Dict[str, Any]) -> Dict[str, Any]:
             and abs(value["net_total"] - value["grand_total"]) <= 0.005 and lines["items"] and not any(it["vatRate"] for it in lines["items"]):
         value["vat_total"] = 0.0
         fields["vat_total"] = {"text": "", "value": 0.0, "page": 0, "ok": True, "box": None, "label": None, "derived": True}
+    net, vat, total = (value.get(k) for k in ("net_total", "vat_total", "grand_total"))
+    if lines["trusted"] and net is not None and abs(lines["sum"] - net) <= 0.02 and (vat is None or total is None or abs(net + vat - total) > 0.02) and pdf.pages and lt.from_ocr(pdf.pages[0]):
+        found = third_total(net, vat, total, [it["vatRate"] for it in lines["items"] if it["vatRate"]])
+        if found and found[0] in fields:        # a person looks at it: the page shows something else to the OCR
+            value[found[0]] = found[1]
+            fields[found[0]].update(value=found[1], ok=True, doubt=True, derived=True)
     missing = []
     for key in NEEDED:
         name = FIELDS[key][1]
@@ -1028,6 +1050,11 @@ def suggest_fields(pdf, layout: Dict[str, Any], known: Optional[Dict[str, Any]] 
                      if a is not b and abs(n - m) <= 0.005), None)
         if pair:
             best, score, trio = pair, 1, ("net_total", "grand_total")
+    if not (best and score >= 1) and target and lt.from_ocr(last):        # one of the three was misread
+        own = {k: max((x for x in money if fit(k, x[1]) >= 0.5), key=lambda x: fit(k, x[1]), default=None) for k in ("net_total", "vat_total", "grand_total")}
+        if all(own.values()) and len({id(x[1]) for x in own.values()}) == 3 and abs(own["net_total"][0] - target) <= 0.02 \
+                and third_total(own["net_total"][0], own["vat_total"][0], own["grand_total"][0], []):
+            best, score, trio = tuple(x[1] for x in own.values()), 1, tuple(own)
     if best and score >= 1:
         for key, v in zip(trio, best):
             put(key, v)

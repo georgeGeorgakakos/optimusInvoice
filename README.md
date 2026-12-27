@@ -39,6 +39,7 @@ PDF in → OCR / vision models → validated invoice JSON → product matching w
 | Upload one PDF with several invoices | [Several invoices in one PDF](docs/SEVERAL_INVOICES.md) |
 | Understand accuracy, chance and model confidence, and what the app adds on top of the models | [Accuracy](docs/ACCURACY.md) |
 | Check an invoice beside its PDF, with the keyboard | [Check side by side](docs/CHECK_SIDE_BY_SIDE.md) |
+| Make it quicker, and measure every combination on my computer | [Speed](docs/SPEED.md) |
 | Find out which model is best for my invoices | [Test bench](docs/TEST_BENCH.md) |
 | Ask a question about my invoices | [Ask your invoices](docs/ASK_YOUR_INVOICES.md) |
 | Find an invoice by product, number, amount or meaning, at any location | [Search](docs/SEARCH.md) |
@@ -400,6 +401,7 @@ timeline
 | **Surya** | Loaded at every startup, next to the text model | Loads only when a scan needs it (`SURYA_PRELOAD=1` for the old behaviour) |
 | **Template Studio** | – | Drag and drop, automatic placement, changes by prompt, try-out on earlier invoices. See the [guide](docs/TEMPLATE_STUDIO.md) |
 | **Scans** | Always needed an engine that reads pictures | Tesseract gives the words their places, so Template Studio and the page layout read scans too. See the [guide](docs/TEMPLATE_STUDIO.md#scanned-invoices) |
+| **Two lanes** | One invoice after the other, so all waited behind a slow one | Invoices that need no model go past those that do. Every step is timed. See the [guide](docs/SPEED.md) |
 | **Approving many invoices** | One by one | Select all or some, see the sum and the open points, approve once. Duplicates are left out |
 | **Reading knowledge** | – | Teach dates, numbers, suppliers and line meanings. Suggestions of a model. Shared between locations. See the [guide](docs/READING_KNOWLEDGE.md) |
 | **Several invoices in one PDF** | – | Finds where each invoice starts, with one or more pages. Proves the header with the myDATA UID. See the [guide](docs/SEVERAL_INVOICES.md) |
@@ -986,7 +988,7 @@ Run **Create installer** in WebStorm, or `node installer/create-installer.mjs`, 
 | `WORKER_MAX_RETRIES` | `3` | Then → `failed` |
 | `WORKER_RETRY_BACKOFF_MS` | `5000` | Between retries |
 | `WORKER_VLM_WARMUP_BACKOFF_MS` | `30000` | Deferral while models load |
-| `SITE_ID` · `SITE_NAME` · `SHARE_SYNC_MS` | – · – · `30000` | Sharing between locations (§2.6). Passed to the container by `docker-compose.locations.yml` |
+| `SITE_ID` · `SITE_NAME` · `SHARE_SYNC_MS` | – · – · `30000` | Sharing between locations (§2.6). Empty = off |
 | `TEMPLATE_MIN_CONFIRMATIONS` | `3` | Confirmed invoices before a template goes live |
 | `EXTRACTIONS_DIR` | `./extractions` | JSON archive root |
 | `OPTIMUS_CLIENT_PROFILE[_PATH]` | `data/client_profiles/active.json` | Active tenant profile |
@@ -1089,7 +1091,7 @@ Found while reviewing the 2026-10-24 snapshot; updated 2026-12-24. 🔴 = wrong 
 | ⚪ 12 | Doc drift: the compose header lists 7 services (there are 9). The UI comments say Qwen3-VL **Q5**_K_M but compose loads **Q4**_K_M. Several docs predate the queue and sidecars (see §5) | Misleading docs | Update when touching each file |
 | ✅ 14 | The *Push to OptimusDB* feature called `/catalog/entries` and `/health`, which OptimusDB's HTTP API does not have | The push never succeeded | **Replaced** (24 Dec 2026) by sharing approved invoices through `crudput` (§2.6). `server/optimusDbClient.ts` is no longer used and can be deleted |
 | ✅ 17 | Product matching and rule learning ran a demo instead of the app's data | No line was matched, corrections taught nothing | **Fixed** (Dec 2026), see §10 |
-| 🟡 18 | The compose files mounted the PDF volume at `/app/uploads`, but the app writes to `/app/data/uploads` | Every rebuild of the app container **deletes the uploaded PDFs** | Run `Keep-Pdfs.ps1` once before the next rebuild, and with `-Restore` after it. It saves the PDFs and corrects the compose files |
+| ✅ 18 | The compose files mounted the PDF volume at `/app/uploads`, but the app writes to `/app/data/uploads` | Every rebuild of the app container deleted the uploaded PDFs | **Fixed in version 24.** Before the first rebuild with it, run `Keep-Pdfs.ps1`, and `Keep-Pdfs.ps1 -Restore` afterwards |
 | 🔴 19 | An OptimusDB node runs any SQL that a connected peer sends (`/sqldml/1.0.0`), with no check in that handler, and there is no private network key | A peer could read or change users and invoices | Fix in the OptimusDB repo before connecting real sites. Until then, only trusted nodes on one machine or a VPN |
 | 🟡 20 | Without OAuth, the clerk's name on an approval is typed in | It is not verified | Set up OAuth, or add accounts for clerks |
 | 🔴 21 | **Qwen2.5-3B has a research licence** (Qwen Research, non-commercial). It is the default text model of the Docker version | Not allowed in a product for customers | Use an Apache 2.0 model, such as Qwen3.5-4B, or ask Alibaba Cloud for a licence. The desktop app already offers Qwen3.5-4B first |

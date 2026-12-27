@@ -31,6 +31,7 @@
  *   • server/routers.ts      → `process` enqueues
  */
 
+import { NeedsModel } from "./lanes";
 import { isStopped, throwIfStopped } from "./stopping";
 import {
     writeExtraction,
@@ -72,6 +73,8 @@ export async function processInvoiceById(
     invoiceId: number,
     userId: number,
     onProgress?: ProgressFn,
+    /** Only what needs no model. Throws NeedsModel when that is not enough. */
+    quick = false,
 ): Promise<ProcessResult> {
     const report = async (msg: string) => {
         try { if (onProgress) await onProgress(msg); } catch { /* progress is best-effort */ }
@@ -103,7 +106,7 @@ export async function processInvoiceById(
     try {
         await updateInvoiceStatus(invoiceId, "processing");
         // Timing shown per invoice in the UI (detail page + list column).
-        const timingStartedAt = new Date();
+        const timingStartedAt = new Date(), queuedAt = invoice.queuedAt ? new Date(invoice.queuedAt) : null;
         await report("Starting extraction");
 
         // ── Read engine + extraction preferences from user config ──────
@@ -148,7 +151,7 @@ export async function processInvoiceById(
         await report("Classifying & extracting (OCR/VLM)");
         const tExtract0 = Date.now();
         const { classification, extraction: extractionResult } =
-            await classifyAndExtract(tempPath, engineToUse, useNativeText, invoiceId);
+            await classifyAndExtract(tempPath, engineToUse, useNativeText, invoiceId, quick);
         throwIfStopped();       // the last moment to stop: from here the result is saved
         await deleteLineItemsByInvoiceId(invoiceId);
         const extractionSeconds = Math.round((Date.now() - tExtract0) / 100) / 10;
@@ -392,6 +395,10 @@ export async function processInvoiceById(
                 // ── Timing (UI: "Processing time"). total = processedAt − startedAt
                 _timing: {
                     startedAt:         timingStartedAt.toISOString(),
+                    waitedSeconds: queuedAt ? Math.max(0, Math.round((timingStartedAt.getTime() - queuedAt.getTime()) / 100) / 10) : null,
+                    steps:  (extractionResult as any)._steps ?? null,          // seconds of each step in the reading service
+                    tokens: (extractionResult as any)._tokens ?? null,         // what the text model read and wrote
+                    scan:   (extractionResult as any)._scan ?? null,
                     extractionSeconds,                                        // classify + read/OCR/vision step
                     engineSeconds:     (extractionResult as any)._vlm_elapsed_s ?? null, // reported by the extraction service
                     engine:            (extractionResult as any)._vlm_engine ?? engineToUse ?? null,
@@ -600,7 +607,7 @@ export async function processInvoiceById(
         // can decide whether to retry. We still emit the failure notification to
         // preserve the original user-facing behaviour, then re-throw so the
         // worker records the error.
-        if (isStopped()) throw error;           // the person knows
+        if (isStopped() || error instanceof NeedsModel) throw error;           // the person knows, or the model lane goes on
         const { createNotification: createFailNotif } = await import(
             "./invoiceDb"
             );

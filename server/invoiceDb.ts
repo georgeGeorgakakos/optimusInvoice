@@ -1,3 +1,4 @@
+import { forgetLane, nextFor, wakeQueue } from "./lanes";
 import { eq, desc, and, sql, gt, inArray } from "drizzle-orm";
 import {
     invoices,
@@ -951,6 +952,21 @@ export async function enqueueInvoice(invoiceId: number, batchId?: string) {
             ...(batchId ? { batchId } : {}),
         } as any)
         .where(eq(invoices.id, invoiceId));
+    forgetLane(invoiceId);      // a new template may read it now
+    wakeQueue();
+}
+
+/** Back to the queue at the same place, for the model lane. The quick try doesn't count as an attempt. */
+export async function passToModel(invoiceId: number) {
+    const db = await getDb();
+    if (!db) throw new Error("Database not available");
+    await db.execute(sql`
+        UPDATE invoices
+        SET status = 'queued', startedAt = NULL, progress = 'Waiting for the model', errorMessage = NULL,
+            retryCount = GREATEST(retryCount - 1, 0)
+        WHERE id = ${invoiceId}
+    `);
+    wakeQueue();
 }
 
 /**
@@ -960,7 +976,7 @@ export async function enqueueInvoice(invoiceId: number, batchId?: string) {
  * row to 'processing', stamps startedAt, and increments retryCount.
  * Returns { id, userId } or null if the queue is empty.
  */
-export async function claimNextQueuedInvoice(): Promise<{ id: number; userId: number } | null> {
+export async function claimNextQueuedInvoice(lane: "quick" | "model" = "quick"): Promise<{ id: number; userId: number } | null> {
     const db = await getDb();
     if (!db) return null;
 
@@ -976,10 +992,9 @@ export async function claimNextQueuedInvoice(): Promise<{ id: number; userId: nu
                 FROM invoices
                 WHERE status = 'queued'
                 ORDER BY priority ASC, queuedAt ASC
-                LIMIT 1
             `);
             const list = Array.isArray(rows) && Array.isArray(rows[0]) ? rows[0] : [];
-            const row = list[0];
+            const row = nextFor(lane, list as { id: number; userId: number }[]);
             if (!row) return null;
             const id = Number(row.id);
             const res: any = await db.execute(sql`
@@ -1005,7 +1020,6 @@ export async function claimNextQueuedInvoice(): Promise<{ id: number; userId: nu
             FROM invoices
             WHERE status = 'queued'
             ORDER BY priority ASC, queuedAt ASC
-                LIMIT 1
             FOR UPDATE SKIP LOCKED
         `);
 
@@ -1014,7 +1028,7 @@ export async function claimNextQueuedInvoice(): Promise<{ id: number; userId: nu
         const list = Array.isArray(rows)
             ? (Array.isArray(rows[0]) ? rows[0] : rows)
             : (rows?.rows ?? []);
-        const row = list && list.length > 0 ? list[0] : null;
+        const row = nextFor(lane, (list ?? []) as { id: number; userId: number }[]);
         if (!row) return; // queue empty
 
         const id = Number(row.id);

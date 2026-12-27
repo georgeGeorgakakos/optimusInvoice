@@ -22,6 +22,7 @@ Environment variables:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
@@ -30,7 +31,7 @@ import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 log = logging.getLogger("semantic_extractor")
 
@@ -600,14 +601,15 @@ class SemanticExtractor:
 
         try:
             from llama_cpp import Llama
+            threads, threads_batch = self._threads()
             log.info(f"[Semantic] Loading {self.model_key} from {model_path} "
                      f"(attempt {self._load_attempts}/{_max_attempts}) ...")
             t0 = time.perf_counter()
             self._llm = Llama(
                 model_path    = str(model_path),
                 n_ctx         = LLAMA_N_CTX,
-                n_threads     = LLAMA_N_THREADS,
-                n_threads_batch = LLAMA_N_THREADS_BATCH,
+                n_threads     = threads,
+                n_threads_batch = threads_batch,
                 n_batch       = LLAMA_N_BATCH,
                 n_gpu_layers  = 0,          # CPU only
                 verbose       = False,
@@ -620,8 +622,8 @@ class SemanticExtractor:
             )
             elapsed = round(time.perf_counter() - t0, 1)
             log.info(f"[Semantic] Model loaded in {elapsed}s "
-                     f"(ctx={LLAMA_N_CTX}, threads={LLAMA_N_THREADS}, "
-                     f"threads_batch={LLAMA_N_THREADS_BATCH}, n_batch={LLAMA_N_BATCH}, "
+                     f"(ctx={LLAMA_N_CTX}, threads={threads}, "
+                     f"threads_batch={threads_batch}, n_batch={LLAMA_N_BATCH}, "
                      f"max_tokens={SEMANTIC_MAX_TOKENS})")
             return True
         except Exception as e:
@@ -652,6 +654,9 @@ class SemanticExtractor:
         tokens = llm.tokenize(text.encode("utf-8"), add_bos=False, special=True)[:-4]
         done = llm._input_ids[: llm.n_tokens].tolist()
         same = next((i for i, (a, b) in enumerate(zip(done, tokens)) if a != b), min(len(done), len(tokens)))
+        fixed = self._instruction_tokens()
+        if same < len(fixed) and tokens[:len(fixed)] == fixed and self._load_instructions(fixed):
+            same = len(fixed)
         llm.n_tokens = same
         t0 = said = time.perf_counter()
         for i in range(same, len(tokens), 64):
@@ -734,6 +739,9 @@ class SemanticExtractor:
             done = llm._input_ids[: llm.n_tokens].tolist()
             same = next((i for i, (a, b) in enumerate(zip(done, tokens)) if a != b), min(len(done), len(tokens)))
             if same == len(tokens):
+                self._save_instructions(tokens)
+                return True
+            if self._load_instructions(tokens):
                 return True
             llm.n_tokens = same
             for i in range(same, len(tokens), 128):
@@ -742,6 +750,7 @@ class SemanticExtractor:
                     return False
                 llm.eval(tokens[i:i + 128])
             dt = time.perf_counter() - t0
+            self._save_instructions(tokens)
             log.info(f"[Semantic] Instructions pre-read: {len(tokens) - same} tokens in {dt:.0f}s "
                      f"({(len(tokens) - same) / max(dt, 0.001):.0f} tok/s). Invoices skip this part.")
             return True
@@ -750,6 +759,114 @@ class SemanticExtractor:
             return False
         finally:
             self._lock.release()
+
+    # What llama.cpp has read can be kept in a file (about 140 MB). Loading it takes well under a
+    # second; reading the instructions again takes minutes, at every start and after every short question.
+
+    def _instructions_file(self, tokens: List[int]) -> Optional[Path]:
+        if os.getenv("SEMANTIC_KEEP_INSTRUCTIONS", "1") != "1":
+            return None
+        model = Path(getattr(self._llm, "model_path", ""))
+        if not model.is_file():
+            return None
+        import llama_cpp
+        same = json.dumps([model.name, model.stat().st_size, llama_cpp.__version__, LLAMA_N_CTX, tokens])
+        return model.parent / f"instructions-{hashlib.sha256(same.encode()).hexdigest()[:20]}.kv"
+
+    def _load_instructions(self, tokens: List[int]) -> bool:
+        try:
+            file = self._instructions_file(tokens)
+            if not file or not file.is_file():
+                return False
+            import ctypes
+            import llama_cpp
+            t0, llm = time.perf_counter(), self._llm
+            found, count = (llama_cpp.llama_token * LLAMA_N_CTX)(), ctypes.c_size_t(0)
+            llm.reset()
+            size = llama_cpp.llama_state_seq_load_file(llm._ctx.ctx, str(file).encode(), 0, found, LLAMA_N_CTX, ctypes.byref(count))
+            if not size or list(found[:count.value]) != list(tokens):
+                file.unlink(missing_ok=True)        # from another version: read them again
+                return False
+            llm.input_ids[:len(tokens)] = tokens
+            llm.n_tokens = len(tokens)
+            log.info(f"[Semantic] Saved instructions loaded: {len(tokens)} tokens in {time.perf_counter() - t0:.2f}s")
+            return True
+        except Exception as e:
+            log.warning(f"[Semantic] Saved instructions not used: {e}")
+            return False
+
+    def _save_instructions(self, tokens: List[int]) -> None:
+        try:
+            file = self._instructions_file(tokens)
+            if not file or file.is_file():
+                return
+            import llama_cpp
+            if self._llm.n_tokens > len(tokens):        # an invoice was read after them
+                self._llm._ctx.kv_cache_seq_rm(-1, len(tokens), -1)
+                self._llm.n_tokens = len(tokens)
+            part = file.with_suffix(".part")
+            size = llama_cpp.llama_state_seq_save_file(self._llm._ctx.ctx, str(part).encode(), 0, (llama_cpp.llama_token * len(tokens))(*tokens), len(tokens))
+            if not size:
+                part.unlink(missing_ok=True)
+                return
+            part.replace(file)
+            for old in file.parent.glob("instructions-*.kv"):
+                if old != file:
+                    old.unlink(missing_ok=True)
+            log.info(f"[Semantic] Instructions saved: {size / 1e6:.0f} MB in {file.name}")
+        except Exception as e:
+            log.warning(f"[Semantic] Instructions not saved: {e}")
+
+    # ── The best number of threads for this computer ──────────────────────────
+    #
+    # More is not always quicker: the small cores of a laptop slow the big ones down. So it is
+    # measured once with the loaded model (POST /speed/threads) and kept beside it.
+
+    def _threads(self) -> Tuple[int, int]:
+        try:
+            model = _get_model_path(self.model_key)
+            best = json.loads((model.parent / "threads.json").read_text())
+            if best["model"] == model.name and best["cores"] == os.cpu_count():
+                return int(best["write"]), int(best["read"])
+        except Exception:
+            pass
+        return LLAMA_N_THREADS, LLAMA_N_THREADS_BATCH
+
+    def tune(self, counts: List[int], keep: bool = True) -> Dict[str, Any]:
+        """Measure reading and writing with each number of threads. Uses the quickest from now on when `keep`."""
+        if self._server or self._llm is None:
+            raise RuntimeError("The text model is not loaded in this service.")
+        import llama_cpp
+        llm, rows = self._llm, []
+        now = self._threads()
+        with self._urgent(5):
+            self._stop.clear()
+            text = llm.tokenize(EXTRACTION_PROMPT.encode("utf-8"), add_bos=False, special=False)[:256]
+            try:
+                for n in counts:
+                    llama_cpp.llama_set_n_threads(llm._ctx.ctx, n, n)
+                    llm.reset()
+                    llm.eval(text[:32])                   # wakes the threads, not counted
+                    t0 = time.perf_counter()
+                    llm.eval(text[32:])
+                    t1 = time.perf_counter()
+                    for _ in range(24):
+                        self._check(None)
+                        llm.eval([text[0]])
+                    t2 = time.perf_counter()
+                    rows.append({"threads": n, "read": round((len(text) - 32) / (t1 - t0), 1), "write": round(24 / (t2 - t1), 1)})
+                    log.info(f"[Semantic] {n} threads: reading {rows[-1]['read']} tok/s, writing {rows[-1]['write']} tok/s")
+                best = {"read": max(rows, key=lambda r: r["read"])["threads"], "write": max(rows, key=lambda r: r["write"])["threads"]}
+                if keep:
+                    now = (best["write"], best["read"])
+                    model = _get_model_path(self.model_key)
+                    if model:
+                        (model.parent / "threads.json").write_text(json.dumps({"model": model.name, "cores": os.cpu_count(), **best}))
+            finally:
+                llama_cpp.llama_set_n_threads(llm._ctx.ctx, now[0], now[1])
+                llm.reset()
+        self.warm_up_soon()
+        return {"rows": rows, "best": best, "used": {"write": now[0], "read": now[1]}, "before": {"write": LLAMA_N_THREADS, "read": LLAMA_N_THREADS_BATCH}}
 
     def _prepare(self, read: bool) -> bool:
         fixed = EXTRACTION_PROMPT.split("Invoice text:\n---\n{TEXT}")[0]

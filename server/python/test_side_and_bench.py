@@ -126,7 +126,7 @@ def test_bench_reads_with_one_engine_only(client, monkeypatch):
     monkeypatch.setattr(s, "_read_pdf", answer("pdfplumber", {**INV, "_extraction_method": "regex_fallback"}))
     assert not bench(c, "text")["available"]                                       # the model was not there
     monkeypatch.setattr(s, "_read_pdf", answer("qwen3vl_local", None, error="sidecar unavailable"))
-    assert bench(c, "raw", "qwen3vl_local") | {"seconds": 0} == {"answered": False, "available": False, "engine": "qwen3vl_local", "seconds": 0, "problem": "sidecar unavailable", "values": {}, "lines": []}
+    assert bench(c, "raw", "qwen3vl_local") | {"seconds": 0} == {"answered": False, "available": False, "engine": "qwen3vl_local", "seconds": 0, "scan": None, "problem": "sidecar unavailable", "values": {}, "lines": []}
 
 
 def test_layout_alone_says_when_it_cannot(client):

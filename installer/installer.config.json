@@ -1,5 +1,5 @@
 {
-  "version": "1.0.13",
+  "version": "1.0.14",
   "description": "Reads supplier invoices and matches them to your ERP products",
   "homepage": "https://github.com/georgeGeorgakakos/optimusInvoice",
   "author": {

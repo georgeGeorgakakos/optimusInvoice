@@ -126,7 +126,48 @@ def _read(image) -> List[Word]:
     with ThreadPoolExecutor(len(MODES)) as pool:
         found = [words_of(t, n) for n, t in enumerate(pool.map(one, MODES))]
     words = together(found)
-    return words + _lone(image, words)
+    return _amounts(image, words) + _lone(image, words)
+
+
+AMOUNT = re.compile(r"-?(\d{1,3}([.,]\d{3})+|\d+)[.,]\d{2}")
+
+
+def _amounts(image, words: List[Word]) -> List[Word]:
+    """
+    In a column of amounts, "12115" or "3:136;21" is an amount whose signs were lost. One comma decides
+    whether the totals can be proven, so these few are enlarged and read once more, together.
+    """
+    from PIL import Image
+    good = [w for w in words if AMOUNT.fullmatch(w.text)]
+
+    def damaged(w: Word) -> bool:
+        if not re.fullmatch(r"[\d.,:;'·]{4,}", w.text) or AMOUNT.fullmatch(w.text) or sum(c.isdigit() for c in w.text) < 3:
+            return False
+        tall = w.y1 - w.y0      # amounts are aligned on the right
+        return any(abs(g.x1 - w.x1) < 0.5 * tall and abs(g.y0 - w.y0) > 0.5 * tall for g in good)
+    bad = [i for i, w in enumerate(words) if damaged(w)][:30]
+    if not bad:
+        return words
+    clean, parts = without_lines(image), []
+    for i in bad:
+        w = words[i]
+        room = 0.25 * (w.y1 - w.y0)
+        part = clean.crop((int(w.x0 - 2 * room), int(w.y0 - room), int(w.x1 + 2 * room), int(w.y1 + room)))
+        parts.append(part.resize((max(1, round(72 * part.width / part.height)), 72), Image.LANCZOS))
+    sheet = Image.new("L", (max(p.width for p in parts) + 160, 130 * len(parts) + 60), 255)
+    for n, p in enumerate(parts):
+        sheet.paste(p, (80, 60 + 130 * n))
+    buf = io.BytesIO()
+    sheet.save(buf, "PNG")
+    lines: Dict[int, List[Word]] = {}
+    for w in words_of(_tsv(buf.getvalue(), "6")):
+        lines.setdefault(int(((w.y0 + w.y1) / 2 - 31) // 130), []).append(w)
+    out = list(words)
+    for n, i in enumerate(bad):
+        text = "".join(w.text for w in sorted(lines.get(n, []), key=lambda w: w.x0))
+        if AMOUNT.fullmatch(text):
+            out[i] = out[i]._replace(text=text)
+    return out
 
 
 def _lone(image, words: List[Word]) -> List[Word]:
@@ -332,6 +373,7 @@ def page_pdf(image, words: List[Word]) -> bytes:
 # ── The whole PDF ─────────────────────────────────────────────────────────────
 _done: "OrderedDict[str, Tuple[bytes, bool]]" = OrderedDict()
 _lock = threading.Lock()
+_busy: Dict[str, threading.Lock] = {}
 
 
 def scanned_pages(data: bytes) -> List[int]:
@@ -356,10 +398,13 @@ def prepare(data: bytes) -> bytes:
 def with_text(data: bytes) -> Tuple[bytes, bool]:
     """The PDF with text on its scanned pages, and whether there was such a page. Never raises: without OCR it stays as it is."""
     key = hashlib.sha256(data).hexdigest()
-    with _lock:                             # the studio asks several times for one invoice
-        if key in _done:
-            _done.move_to_end(key)
-            return _done[key]
+    with _lock:
+        mine = _busy.setdefault(key, threading.Lock())
+    with mine:                              # the studio asks several times for one invoice; other scans go on
+        with _lock:
+            if key in _done:
+                _done.move_to_end(key)
+                return _done[key]
         out = data, False
         try:
             scans = scanned_pages(data)
@@ -368,10 +413,20 @@ def with_text(data: bytes) -> Tuple[bytes, bool]:
         except Exception as exc:
             log.warning("[Scan] no text for this scan: %s", str(exc)[:200] or type(exc).__name__)
             return data, False
-        _done[key] = out
-        while len(_done) > 6:
-            _done.popitem(last=False)
+        with _lock:
+            _done[key] = out
+            while len(_done) > 6:
+                _done.popitem(last=False)
+            for old in [k for k, lock in _busy.items() if k != key and k not in _done and not lock.locked()]:
+                del _busy[old]
         return out
+
+
+def forget() -> None:
+    """For measuring: the next reading starts from nothing."""
+    with _lock:
+        _done.clear()
+        _ready.clear()
 
 
 def _rebuild(data: bytes, scans: List[int]) -> bytes:

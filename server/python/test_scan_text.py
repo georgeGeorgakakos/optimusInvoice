@@ -86,6 +86,31 @@ def test_a_missed_quantity(monkeypatch, read, sign, price, net, want):
     assert lt._missed(page, row, [{"label": "quantity", "x0": 0.3, "x1": 0.4}], [], price, net, 0.0, 0.0) == want
 
 
+@pytest.mark.parametrize("net, vat, total, rates, want", [
+    (504.80, 121.49, 625.95, [24], ("vat_total", 121.15)),
+    (189.80, 45.55, 239.30, [24], ("grand_total", 235.35)),
+    (189.80, 45.55, 239.30, [13], None),           # the lines say 13%
+    (189.80, 40.00, 239.30, [], None),             # nothing proves either of them
+])
+def test_two_totals_prove_the_third(net, vat, total, rates, want):
+    assert tf.third_total(net, vat, total, rates) == want
+
+
+@ready
+def test_a_lost_comma_is_found_again():
+    from PIL import ImageDraw, ImageFont
+    font = ImageFont.truetype("DejaVuSans.ttf", 30)
+    page = Image.new("RGB", (900, 400), "white")
+    draw = ImageDraw.Draw(page)
+    words = []
+    for n, (shown, read) in enumerate((("504,80", "504,80"), ("121,15", "12115"), ("625,95", "625,95"))):
+        wide = draw.textlength(shown, font=font)
+        draw.text((700 - wide, 80 + 70 * n), shown, fill="black", font=font)
+        words.append(st.Word(read, 700 - wide, 84 + 70 * n, 700, 114 + 70 * n, (0, n)))
+    words.append(st.Word("16561", 100, 84, 190, 114, (0, 9)))      # a postcode stands alone
+    assert [w.text for w in st._amounts(page, words)] == ["504,80", "121,15", "625,95", "16561"]
+
+
 @ready
 def test_a_page_is_read_once(monkeypatch):
     data = scan(form()[0])

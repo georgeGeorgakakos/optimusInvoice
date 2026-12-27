@@ -54,7 +54,7 @@ function SetUp() {
     return (
         <div className="rounded-xl border bg-card p-6 text-sm">
             <p className="font-semibold">This location has no name yet, so nothing is shared.</p>
-            <p className="mt-2 text-muted-foreground">Add these lines to the .env file and restart the app:</p>
+            <p className="mt-2 text-muted-foreground">Add these lines to the .env file and run deployDockerFull.ps1:</p>
             <pre className="mt-3 rounded-lg bg-muted p-3 font-mono text-xs">SITE_ID=athens{"\n"}SITE_NAME=Αθήνα</pre>
             <p className="mt-3 text-muted-foreground">Every location needs a different SITE_ID.</p>
         </div>

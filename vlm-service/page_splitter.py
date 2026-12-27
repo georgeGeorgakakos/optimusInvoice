@@ -51,6 +51,37 @@ import template_fields as tf
 
 log = logging.getLogger("page_splitter")
 
+
+def _one_at_a_time() -> None:
+    """
+    PDFium, which draws the pages, ends the whole program when two threads call it together. Several
+    invoices are read at a time, so every call into it takes its turn. All other work goes on in parallel.
+    """
+    import functools
+    import threading
+    import pypdfium2.raw as raw
+    if getattr(raw, "_takes_turns", False):
+        return
+    lock = threading.RLock()
+
+    def turn(call):
+        @functools.wraps(call, assigned=("__name__",), updated=())
+        def wait(*args):
+            with lock:
+                return call(*args)
+        return wait
+    for name in dir(raw):
+        call = getattr(raw, name)
+        if name.startswith("FPDF") and hasattr(call, "argtypes") and hasattr(call, "restype"):
+            setattr(raw, name, turn(call))
+    raw._takes_turns = True
+
+
+try:
+    _one_at_a_time()
+except ImportError:
+    pass
+
 DPI = int(os.getenv("SPLIT_DPI", "250"))
 MAX_PAGES = int(os.getenv("SPLIT_MAX_PAGES", "60"))
 OCR_SECONDS = 60

@@ -12,7 +12,7 @@ export interface BenchEngine { id: string; name: string; note: string; mode: "ap
 /** `setting`: the value of Configuration › Extraction engine. `light`: also in the desktop app. */
 export const BENCH_ENGINES: BenchEngine[] = [
     { id: "app", name: "The app as it is", note: "Templates, knowledge, proofs, and a model only when needed", mode: "app", setting: "auto", light: true },
-    { id: "layout", name: "Page layout, no model", note: "Digital PDFs whose numbers prove the result", mode: "layout", light: true },
+    { id: "layout", name: "Page layout, no model", note: "Clear PDFs and scans whose numbers prove the result", mode: "layout", light: true },
     { id: "text", name: "PDF text + Qwen2.5-3B", note: "Digital PDFs only", mode: "text", light: true },
     { id: "mineru", name: "MinerU + Qwen2.5-3B", note: "Reader and text model", mode: "raw", setting: "mineru" },
     { id: "surya", name: "Surya + Qwen2.5-3B", note: "OCR of the picture and text model", mode: "raw", setting: "surya" },
